@@ -26,6 +26,59 @@ tenant registry** and sends each request to the cell that owns its tenant.
                 └────────────┘ └────────────┘ └──────────────────┘
 ```
 
+## Why cells for a multi-tenant application
+
+The demo is a multi-tenant application hosted on several Kubernetes
+clusters. Each cluster is a **cell**: an independent failure domain. Each tenant
+is pinned to exactly one cell.
+
+* **Not a cluster per tenant.** One cluster for every tenant gives the
+  strongest isolation, but it multiplies the clusters to upgrade, patch,
+  monitor and be on call for. Most tenants share a cell instead, isolated by
+  namespace, quota and network policy.
+* **Dedicated cells for heavy tenants.** A high-scale or high-load tenant can
+  have a whole cluster to itself, so it can't starve its neighbours. Moving it
+  there is one command (`make promote`).
+* **Blast-radius containment.** A failing cell affects only its own tenants.
+  The router never fails a tenant over to another cell.
+* **One entry point.** Clients call `https://<tenant>.<domain>/…` (JSON over
+  HTTP) and never see the topology. The router picks the cell from the Host
+  subdomain, or from a trusted `X-Tenant-ID` header set by an authenticating
+  gateway. These are the only routing keys, by design.
+
+### Related: AWS guidance for cell-based architecture on Amazon EKS
+
+[Guidance for Cell-Based Architecture for Amazon EKS](https://github.com/aws-solutions-library-samples/guidance-for-cell-based-architecture-for-amazon-eks)
+is AWS's reference implementation of cells on EKS. In it, each cell is an EKS
+cluster with its own node group, Karpenter and ALB, confined to one
+Availability Zone. Route 53 weighted records spread traffic across identical
+cells, and Application Recovery Controller adds readiness checks and zonal
+shift. It is deployed with Terraform.
+
+This project shows a complementary pattern, run locally:
+
+| | AWS EKS guidance | This demo |
+|---|---|---|
+| Cell | EKS cluster per AZ | k3d (k3s) cluster in Docker |
+| Traffic to cells | Route 53 weighted DNS across identical cells | Tenant-aware Go router; each tenant pinned to one cell |
+| Cell membership | any cell can serve a request | registry maps tenant → cell (shared or dedicated) |
+| Health | Route 53 health checks, ARC | router's active probes through each cell's ingress |
+| Moving load | shift weights / zonal shift | `make promote` moves a tenant to a dedicated cell |
+| Runs on | AWS (Terraform) | a Mac (OrbStack + k3d) |
+
+The router here is what you would add in front of EKS cells when tenants are
+pinned to cells rather than spread across all of them.
+
+## Specs and contributing
+
+* [`specs/`](specs/README.md): requirements, design and task list for every
+  feature (tenant routing, registry, health checks, provisioning, onboarding,
+  promotion, operational controls, observability). Start here before changing
+  behaviour or adding features.
+* [`AGENTS.md`](AGENTS.md): conventions for AI agents and contributors:
+  invariants, commands, coding rules and git branch naming
+  (`ksague/yyyy-mm-dd/<feature-name>`). `CLAUDE.md` points to it.
+
 ## Prerequisites
 
 | Tool | Install |
@@ -97,6 +150,8 @@ make cell-up    CELL=shared-2
 
 ```
 .
+├── AGENTS.md                 instructions for AI agents and contributors (CLAUDE.md → AGENTS.md)
+├── specs/                    feature specs: requirements.md, design.md, tasks.md per feature
 ├── docker-compose.yml        postgres + router (router joins the "cells" network)
 ├── Makefile                  everything you run
 ├── db/init/
