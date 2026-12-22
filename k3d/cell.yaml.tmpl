@@ -1,0 +1,26 @@
+# k3d cluster template for one cell. Rendered by scripts/lib.sh (create_cell):
+#   __CELL__    cell id, also the k3d cluster name (context: k3d-__CELL__)
+#   __AGENTS__  number of agent (worker) nodes
+#
+# Every cell joins the shared "cells" docker network so the router can reach
+# its load balancer at http://k3d-__CELL__-serverlb:80 without host ports.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: __CELL__
+servers: 1
+agents: __AGENTS__
+network: cells
+options:
+  k3d:
+    wait: true
+    timeout: "300s"
+  k3s:
+    nodeLabels:
+      - label: cell=__CELL__
+        nodeFilters:
+          - server:*
+          - agent:*
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: false

@@ -1,0 +1,62 @@
+# Edge services for the local cell architecture.
+# The k3d cells are created separately (make cells) on the external "cells"
+# network; the router joins that network so it can reach every cell's
+# load balancer by container name, e.g. http://k3d-shared-1-serverlb:80.
+
+name: cell-router
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: registry
+      POSTGRES_USER: registry
+      POSTGRES_PASSWORD: registry
+    ports:
+      - "127.0.0.1:5432:5432"   # for psql / GUI tools from the Mac
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U registry -d registry"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [edge]
+
+  router:
+    build: ./router
+    image: cell-router:dev
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: ":8080"
+      ADMIN_ADDR: ":9090"
+      # read-only role created by db/init/001_schema.sql
+      DATABASE_URL: "postgres://router_ro:router_ro@postgres:5432/registry?sslmode=disable"
+      BASE_DOMAIN: "app.localhost"
+      TRUST_TENANT_HEADER: "false"
+      REFRESH_INTERVAL: "30s"
+      HEALTH_PATH: "/__cell/healthz"
+      HEALTH_INTERVAL: "5s"
+      HEALTH_TIMEOUT: "2s"
+      UNHEALTHY_THRESHOLD: "2"
+      HEALTHY_THRESHOLD: "1"
+      PROXY_TIMEOUT: "30s"
+      LOG_LEVEL: "info"
+    ports:
+      - "8080:8080"             # tenant traffic: http://<tenant>.app.localhost:8080
+      - "127.0.0.1:9090:9090"   # admin: /debug/registry, /metrics, /readyz
+    networks: [edge, cells]
+
+volumes:
+  pgdata:
+
+networks:
+  edge: {}
+  cells:
+    external: true
+    name: cells

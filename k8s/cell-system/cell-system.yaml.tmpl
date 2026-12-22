@@ -1,0 +1,76 @@
+# Per-cell system components. Rendered with __CELL__ = cell id.
+# Exposes /__cell/healthz through the cell's own ingress controller so the
+# router's health probe exercises the full path: LB -> Traefik -> pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cell-system
+  labels:
+    cell: __CELL__
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cell-health
+  namespace: cell-system
+  labels: {app: cell-health}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: cell-health}
+  template:
+    metadata:
+      labels: {app: cell-health}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: whoami
+          image: traefik/whoami:v1.10
+          args: ["--port=8080", "--name=cell-health@__CELL__"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cell-health
+  namespace: cell-system
+spec:
+  selector: {app: cell-health}
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+# No host rule: matches any Host, so the router can probe the cell by its LB
+# address. Tenant ingresses (host + path) are more specific and win for
+# tenant hostnames.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cell-health
+  namespace: cell-system
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /__cell/healthz
+            pathType: Exact
+            backend:
+              service:
+                name: cell-health
+                port: {number: 80}

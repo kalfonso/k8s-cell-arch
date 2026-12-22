@@ -1,0 +1,136 @@
+# One tenant's footprint inside a cell. Rendered by scripts/lib.sh (render_tenant):
+#   __TENANT__ __CELL__ __TIER__ __HOST__ __REPLICAS__ __CPU__ __MEM__
+#
+# Isolation inside a shared cell: own namespace, ResourceQuota, LimitRange,
+# default-deny NetworkPolicy (only the cell's Traefik may reach the app),
+# restricted Pod Security. Replace the demo app with your real chart.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __TENANT__
+  labels:
+    tenant: __TENANT__
+    tier: __TIER__
+    cell: __CELL__
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: __TENANT__
+spec:
+  hard:
+    requests.cpu: "__CPU__"
+    requests.memory: __MEM__
+    limits.cpu: "__CPU__"
+    limits.memory: __MEM__
+    pods: "50"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-defaults
+  namespace: __TENANT__
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {cpu: 50m, memory: 64Mi}
+      default: {cpu: 250m, memory: 128Mi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: __TENANT__
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-controller-and-same-namespace
+  namespace: __TENANT__
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system   # k3s Traefik lives here
+        - podSelector: {}                                # same namespace
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: __TENANT__
+  labels: {app: app, tenant: __TENANT__}
+spec:
+  replicas: __REPLICAS__
+  selector:
+    matchLabels: {app: app}
+  template:
+    metadata:
+      labels: {app: app, tenant: __TENANT__}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          # Demo app: echoes the request, including X-Tenant-ID / X-Cell-ID
+          # set by the router, so you can see routing decisions end to end.
+          image: traefik/whoami:v1.10
+          args: ["--port=8080", "--name=__TENANT__@__CELL__"]
+          env:
+            - name: TENANT_ID
+              value: __TENANT__
+            - name: CELL_ID
+              value: __CELL__
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+  namespace: __TENANT__
+spec:
+  selector: {app: app}
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app
+  namespace: __TENANT__
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: __HOST__
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app
+                port: {number: 80}
