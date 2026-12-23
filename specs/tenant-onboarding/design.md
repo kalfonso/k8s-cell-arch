@@ -7,7 +7,9 @@ validate id + tier ─► tenant exists? ─► pick cell (cell_capacity view)
    ─► check cell kind=shared, status=active
    ─► apply_tenant (render k8s/tenant/tenant.yaml.tmpl, kubectl apply, rollout status)
    ─► INSERT INTO tenants  (capacity trigger re-checks under row lock)
-   ─► NOTIFY → router reloads ─► probe through router (expect 200 + X-Cell-ID)
+   ─► NOTIFY → router reloads
+   ─► tenant root CA + demo client cert; regenerate edge trust bundle (Envoy hot-reloads)
+   ─► probe through edge + router with the tenant's certificate (expect 200 + X-Cell-ID)
 ```
 
 Placement query:
@@ -29,7 +31,8 @@ The script's check is advisory; the database trigger is the real guard
 | Re-deploy all tenants | `scripts/deploy-tenants.sh` (`make tenants`) |
 | `tier_sizing`, `apply_tenant`, `probe` | `scripts/lib.sh` |
 | Tenant manifests | `k8s/tenant/tenant.yaml.tmpl` (Namespace, ResourceQuota, LimitRange, 2× NetworkPolicy, Deployment, Service, Ingress) |
-| Demo app | `traefik/whoami:v1.10`, echoes the request incl. `X-Tenant-ID` / `X-Cell-ID` |
+| Demo app | `apps/tenant-app` (`cell-router/tenant-app:dev`, imported into each cell): JSON with tenant, cell, pod, client id, body echo; 403 if `X-Tenant-ID` isn't its tenant |
+| Tenant PKI | `pki_tenant` / `pki_bundle` in `scripts/lib.sh`: root CA + demo client cert, edge trust bundle regenerated (see tenant-isolation) |
 
 ## Decisions
 

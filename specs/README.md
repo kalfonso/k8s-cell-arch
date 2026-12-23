@@ -25,7 +25,7 @@ The specs describe the system **as built**, except criteria marked
 | [tenant-promotion](tenant-promotion/) | Moving a tenant from a shared cell to its own dedicated cell |
 | [operational-controls](operational-controls/) | Suspend/resume tenants; drain/down/up cells; outage simulation |
 | [router-observability](router-observability/) | Admin endpoints, metrics, logs, container health check |
-| [tenant-isolation](tenant-isolation/) | **Planned.** Host is a claim, the credential is the proof, the cell checks it; router-only access to cells; token rules (compared with Buildkite) |
+| [tenant-isolation](tenant-isolation/) | Envoy edge: TLS 1.3 + ML-KEM, mTLS with a post-quantum (ML-DSA) root CA per tenant, per-request tenant ↔ Host check; demo tenant app |
 
 ## Glossary
 
@@ -42,10 +42,10 @@ The specs describe the system **as built**, except criteria marked
 ## Scope decisions (apply to every spec)
 
 * The tenant is identified only by the Host subdomain. The trusted
-  `X-Tenant-ID` mode is being removed, and no other routing keys will be
+  `X-Tenant-ID` mode was removed, and no other routing keys will be
   supported (decided 2026-12-23).
-* The Host label is a routing claim, not authentication. The tenant's cell
-  checks the caller's credential (see tenant-isolation).
+* The Host label is a routing claim, not authentication. The Envoy edge checks
+  the caller's client certificate against it (see tenant-isolation).
 * Tenants are data in the registry, not per-tenant proxy config.
 * No cross-cell failover.
 * This is a local demo; production concerns are listed in the README's

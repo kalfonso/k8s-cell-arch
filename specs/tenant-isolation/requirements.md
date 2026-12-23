@@ -1,8 +1,5 @@
 # Tenant isolation — Requirements
 
-**Status: planned.** Nothing in this spec is built yet, except where a
-criterion says so. Progress is tracked in `tasks.md`.
-
 ## Introduction
 
 The router picks a cell from the Host label (`acme.app.localhost` → `acme`).
@@ -10,112 +7,123 @@ Any client can send any Host, so routing alone proves nothing: it only decides
 *where* a request goes. This spec defines how a tenant is protected from
 callers who claim to be that tenant:
 
-* the **claim** is the Host label (like the organization slug in Buildkite's
-  `/v2/organizations/{org.slug}/…` API paths);
-* the **proof** is a credential issued for that tenant;
-* the **check** happens in the tenant's cell, against the tenant the cell
-  serves, never against a value taken from the request.
+* the **claim** is the Host label, like the organization slug in Buildkite's
+  `/v2/organizations/{org.slug}/…` API paths;
+* the **proof** is a client certificate issued by **that tenant's own
+  certificate authority**, signed with post-quantum **ML-DSA**;
+* the **check** happens at the edge, in **Envoy**, on every request: the
+  tenant in the certificate must equal the tenant in the Host.
 
-A forged Host therefore sends a request to the right cell for that Host,
-where it is refused.
+The client traffic path is: client → Envoy edge (TLS, client certificate,
+tenant ↔ Host check) → Go router (Host → cell) → cell.
 
 ## Non-goals
 
-* A real identity provider, user management, sign-up or OAuth/OIDC flows.
-* Per-endpoint authorisation (roles, scopes beyond "may act for this tenant").
-  The tenant application owns that.
-* Authenticating in the router as the only check (an optional early check is
-  allowed; see Requirement 5).
+* A real identity provider, user management, sign-up, certificate enrolment
+  APIs or OAuth/OIDC flows. Certificates are minted by a script.
+* Per-endpoint authorisation (roles, scopes beyond "may act for this tenant");
+  the tenant application owns that.
+* Revocation lists (CRLs/OCSP). Demo certificates are short-lived instead.
+* Public-web-PKI certificates. All CAs here are private.
 
 ## Requirements
 
-### Requirement 1: Every tenant request carries a credential checked in the cell
-
-**User story:** As a tenant, I want requests that use another tenant's
-credential, or none, to be refused, so that nobody can read or change my data
-by sending my hostname.
+### Requirement 1: Envoy terminates TLS with post-quantum key exchange
 
 #### Acceptance criteria
 
-1. WHEN a request reaches a tenant's ingress in a cell THE cell SHALL verify
-   the request's credential (`Authorization: Bearer <token>`) before the
-   request reaches the tenant workload.
-2. IF the credential is missing, malformed, expired, revoked or has a bad
-   signature THEN THE cell SHALL respond `401` with
-   `{"error":"unauthenticated", ...}`.
-3. IF the credential is valid but not issued for the tenant the ingress serves
-   THEN THE cell SHALL respond `403` with `{"error":"tenant_mismatch", ...}`.
-4. THE cell SHALL compare the credential's tenant with the tenant ID from its
-   own deployment config (the tenant's namespace and manifests), and SHALL NOT
-   take the expected tenant from the Host, `X-Tenant-ID` or any other request
-   field.
-5. THE cell SHALL NOT pass the credential's raw secret to logs.
-6. THE cell health endpoint (`/__cell/healthz`) SHALL stay unauthenticated.
+1. THE edge SHALL listen for tenant traffic on `EDGE_PORT` (default `8443`)
+   over TLS 1.3 only.
+2. THE edge SHALL offer hybrid post-quantum key exchange `X25519MLKEM768`
+   (Envoy ≥ 1.40 default), falling back to classical groups for clients that
+   lack it.
+3. THE edge SHALL present a server certificate for `*.<BASE_DOMAIN>`, issued
+   by a dedicated **edge CA** that is not any tenant's CA.
+4. THE edge server certificate and every CA and client certificate SHALL be
+   signed with `PKI_ALG` (default `ML-DSA-65`; fallback `P-384`, ECDSA).
 
-### Requirement 2: The router-set tenant header is checked as well
+### Requirement 2: Every tenant has its own root CA
 
-#### Acceptance criteria
-
-1. IF a request reaches a tenant workload with an `X-Tenant-ID` that differs
-   from the workload's own tenant ID THEN THE workload SHALL refuse it with
-   `403 tenant_mismatch` (detects misrouting or a bypassed router).
-2. THE router SHALL keep overwriting `X-Tenant-ID` and `X-Cell-ID`
-   (tenant-routing 3.3, already built) and SHALL never take the tenant from a
-   client header (tenant-routing 1.4).
-
-### Requirement 3: Only the router reaches tenant ingresses
-
-**User story:** As an operator, I want cells to accept tenant traffic only from
-the router, so that nobody can skip the router and send forged headers
-straight to a cell.
+**User story:** As a tenant, I want only my own certificate authority to be
+able to issue identities for my tenant, so that a compromise of another
+tenant's CA cannot impersonate me.
 
 #### Acceptance criteria
 
-1. THE cells SHALL accept tenant traffic only from the router.
-2. In the local demo, the cells' load balancers SHALL stay reachable only on
-   the `cells` Docker network, with no host port per cell (built). Any
-   container on that network can still reach them; the spec records this as a
-   known demo limitation.
-3. WHERE the setup runs in production THE router SHALL authenticate to each
-   cell with mutual TLS, and THE cell ingress SHALL refuse connections without
-   the router's client certificate.
+1. THE system SHALL create one self-signed root CA per tenant, with the SPIFFE
+   trust domain `<tenant>.tenants.<BASE_DOMAIN>`.
+2. THE edge SHALL validate client certificates with Envoy's SPIFFE certificate
+   validator, which uses only the trust bundle of the trust domain named in the
+   certificate. A certificate issued by tenant-b's CA for `acme`'s trust domain
+   SHALL fail validation.
+3. Client certificates SHALL be X.509-SVIDs: exactly one URI SAN
+   `spiffe://<tenant>.tenants.<BASE_DOMAIN>/user/<user>`, not a CA,
+   `digitalSignature` key usage, `clientAuth` extended key usage, short
+   validity (default 7 days).
+4. WHEN a tenant is onboarded THE scripts SHALL create its CA and a demo client
+   certificate, and update the edge trust bundle **without restarting Envoy**
+   (file-based SDS with atomic replace).
+5. Moving a tenant to another cell (promotion) SHALL NOT change its CA or
+   certificates: identity is independent of placement.
+6. Tenants SHALL be data: the edge's static config SHALL contain no per-tenant
+   entries; per-tenant trust lives only in the generated trust-bundle file.
 
-### Requirement 4: Credentials are scoped, short-lived and revocable
+### Requirement 3: Envoy checks the certificate against the Host on every request
 
-Modelled on Buildkite's documented API tokens (see design.md).
-
-#### Acceptance criteria
-
-1. THE credential SHALL name the tenants it is valid for explicitly; there
-   SHALL be no "all tenants" credential.
-2. THE credential SHALL expire; the default lifetime SHALL be short (Buildkite
-   defaults to 7 days).
-3. THE credential SHALL be revocable on its own, and removing a user from a
-   tenant SHALL stop every credential of that user from working for that
-   tenant.
-4. THE credential SHALL carry a recognisable prefix or type (for example
-   `ctk_`) so leaked tokens can be found by secret scanning.
-5. In the demo, credentials SHALL be signed tokens (JWT) with claims `tenant`,
-   `sub`, `exp`, `iat`, minted by a script; cells SHALL verify them without
-   calling a central service.
-
-### Requirement 5: Optional early check at the edge
+**User story:** As a tenant, I want requests that carry another tenant's
+certificate, or none, to be refused, so that nobody can reach my data by
+sending my hostname.
 
 #### Acceptance criteria
 
-1. WHERE an edge check is enabled THE router MAY verify the token signature and
-   reject a token whose `tenant` claim differs from the Host label with
-   `403 tenant_mismatch` before proxying.
-2. THE system SHALL remain correct with the edge check disabled: the cell
-   check (Requirement 1) is the source of truth.
+1. IF the client presents no certificate, or one that fails validation, THEN
+   THE edge SHALL refuse the TLS handshake. (The SPIFFE validator refuses
+   handshakes without a client certificate, so there is no HTTP 401.)
+2. IF the tenant in the certificate's trust domain differs from the Host label
+   THEN THE edge SHALL respond `403` with `{"error":"tenant_mismatch", ...}`.
+   This is checked per request, because one HTTP/2 connection can carry
+   requests for several hosts.
+3. IF the Host is not `<label>.<BASE_DOMAIN>` THEN THE edge SHALL respond
+   `400 tenant_not_identified`.
+4. THE edge SHALL set `X-Client-ID` to the certificate's SPIFFE ID and remove
+   any client-supplied `X-Client-ID`, `X-Tenant-ID` and `X-Cell-ID` before
+   forwarding to the router.
+5. THE edge SHALL reject requests with underscores in header names
+   (`headers_with_underscores_action: REJECT_REQUEST`), use the remote address
+   for `X-Forwarded-For`, and strip the port from the Host before matching.
+
+### Requirement 4: Only the edge reaches the router; only the router reaches cells
+
+#### Acceptance criteria
+
+1. THE router's tenant port SHALL NOT be published on the host; it SHALL be
+   reachable only on the internal `edge` Docker network.
+2. THE cells' load balancers SHALL stay reachable only on the `cells` Docker
+   network (built). Any container on that network can still reach them; this
+   is a known demo limitation. Production would use mTLS from router to cells.
+
+### Requirement 5: The tenant app checks the router-set tenant
+
+#### Acceptance criteria
+
+1. Every tenant SHALL run the demo app `tenant-app` in every cell (shared and
+   dedicated).
+2. IF a request's `X-Tenant-ID` differs from the app's own `TENANT_ID` THEN THE
+   app SHALL respond `403 tenant_mismatch` (detects misrouting or a bypassed
+   router).
+3. THE app SHALL answer `GET /healthz` with 200 for probes, and every other
+   request with JSON containing tenant, cell, pod, client ID, method, path and
+   a JSON echo of the request body.
 
 ### Requirement 6: Demonstrate it
 
 #### Acceptance criteria
 
-1. WHEN the smoke test runs THE scripts SHALL show, for at least one tenant:
-   * no token → `401 unauthenticated`;
-   * that tenant's token → `200`;
-   * another tenant's token with this tenant's Host → `403 tenant_mismatch`;
-   * a forged `X-Tenant-ID` with a valid token → served as the Host's tenant,
-     the header ignored.
+1. WHEN the smoke test runs THE scripts SHALL check, for every active tenant,
+   that its own certificate gets 200 from the expected cell, and for the demo
+   pair (tenant-a, acme):
+   * no certificate → TLS handshake refused;
+   * tenant-a's certificate with acme's Host → `403 tenant_mismatch`;
+   * a forged `X-Tenant-ID: acme` with tenant-a's certificate and Host →
+     served as tenant-a;
+   * a header named `x_tenant_id` → `400`.

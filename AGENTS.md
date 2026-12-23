@@ -29,6 +29,10 @@ This is a demo. Prefer clarity and correctness over features.
 | Path | What it is |
 |---|---|
 | `router/` | Go module `github.com/example/cell-router/router` (Go 1.24, only dependency `github.com/lib/pq`) |
+| `edge/envoy.yaml` | Envoy edge (v1.40.2): TLS 1.3 + ML-KEM, mTLS (SPIFFE validator, per-tenant CA via SDS file), Lua tenant ↔ Host check |
+| `apps/tenant-app/` | demo workload every tenant runs (Go, stdlib only) |
+| `tools/` | tools image (OpenSSL 3.5, curl, jq) and `pki.sh`; macOS LibreSSL lacks ML-DSA |
+| `pki/` | generated demo PKI (git-ignored) |
 | `router/cmd/router/main.go` | wiring, admin server, `-healthcheck` flag |
 | `router/internal/config` | env-var configuration |
 | `router/internal/registry` | snapshot loader, LISTEN/NOTIFY freshness |
@@ -47,10 +51,11 @@ This is a demo. Prefer clarity and correctness over features.
 
 ```bash
 make help              # list targets
-make test              # router unit tests (local Go, else a golang:1.24 container)
+make test              # router + tenant-app unit tests (local Go, else a golang:1.24 container)
 make test-integration  # registry tests against a throwaway Postgres with the real schema
 make up                # full local environment (needs OrbStack running, k3d, kubectl)
-make smoke             # one request per tenant through the router
+make smoke             # one request per tenant through edge + router, plus isolation checks
+make curl T=acme       # call a tenant through the edge with its client certificate
 make registry          # router's live view (/debug/registry)
 make clean             # delete all cells, containers and data
 ```
@@ -81,12 +86,14 @@ from the maintainer, recorded in the relevant spec.
 
 * **Tenant identification is only** the Host subdomain
   (`<tenant>.<BASE_DOMAIN>`, exactly one label). Never read the tenant from a
-  client header: `TRUST_TENANT_HEADER` is deprecated and being removed
-  (specs/tenant-routing task 14). Do not add routing on the JSON body, paths,
-  query strings, cookies or JWT claims. This is final.
-* **The Host label is a claim, not authentication.** Proving a caller may act
-  for a tenant happens in the tenant's cell (specs/tenant-isolation). Never
-  treat "the request was routed here" as authorization.
+  client header (`TRUST_TENANT_HEADER` was removed). Do not add routing on the
+  JSON body, paths, query strings, cookies or JWT claims. This is final.
+* **The Host label is a claim, not authentication.** The Envoy edge proves a
+  caller may act for a tenant: client certificate from that tenant's own root
+  CA, checked against the Host on every request (specs/tenant-isolation).
+  Never treat "the request was routed here" as authorization.
+* **Only the edge reaches the router** (no host port for `:8080`); keep it
+  that way. Keep `edge/envoy.yaml` free of per-tenant entries.
 * **Tenants are data, not config.** Onboarding is a registry row; do not
   introduce per-tenant proxy config that must be pushed centrally.
 * **The request path never touches Postgres.** Routing reads only the
@@ -166,8 +173,10 @@ from the maintainer, recorded in the relevant spec.
 
 * The passwords in `docker-compose.yml` and `001_schema.sql` are dev-only
   demo values. Do not reuse them or copy them anywhere else.
-* `TRUST_TENANT_HEADER` must stay `false`; it is deprecated and will be
-  removed. A client can forge `X-Tenant-ID` as easily as the Host.
+* Never reintroduce a client-supplied tenant header. A client can forge
+  `X-Tenant-ID` as easily as the Host.
+* `pki/` holds demo CA keys unencrypted: never commit it (git-ignored), and
+  don't copy those keys anywhere else.
 * Cells must accept tenant traffic only from the router (demo: the `cells`
   Docker network; production: mTLS).
 * The admin port (`:9090`) is bound to `127.0.0.1` in compose; keep it off the

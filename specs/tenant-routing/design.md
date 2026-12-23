@@ -2,13 +2,14 @@
 
 ## Overview
 
-`proxy.Handler` is the public `http.Handler` on `LISTEN_ADDR` (`:8080`). For
+`proxy.Handler` is the tenant `http.Handler` on `LISTEN_ADDR` (`:8080`), reached
+only from the Envoy edge (tenant-isolation spec); the port isn't published. For
 each request it resolves the tenant, reads the current registry snapshot,
 applies the state and health checks in a fixed order, and hands the request to
 a cached `httputil.ReverseProxy` for the cell's endpoint.
 
 ```
-client ──Host: acme.app.localhost──► router :8080
+client ─TLS/mTLS─► Envoy edge :8443 ──Host: acme.app.localhost──► router :8080
    1 Resolve tenant        (TenantResolver: Host label only)
    2 Snapshot()            (atomic pointer, no DB access)
    3 tenant lookup + state (active | suspended 403 | migrating 503)
@@ -23,7 +24,8 @@ cell Traefik routes on Host → tenant namespace Service → pod
 
 | Component | Location | Responsibility |
 |---|---|---|
-| `TenantResolver` | `router/internal/proxy/tenant.go` | Host → tenant ID; DNS-label validation (still has the trusted-header branch, to be removed) |
+| `TenantResolver` | `router/internal/proxy/tenant.go` | Host → tenant ID; DNS-label validation |
+| `stripLookalikes` | `router/internal/proxy/proxy.go` | removes `x_tenant_id`-style variants of the routing headers |
 | `Handler.serve` | `router/internal/proxy/proxy.go` | ordered checks, returns `(cellID, reason)` |
 | `Handler.proxyFor` | `router/internal/proxy/proxy.go` | one `ReverseProxy` per endpoint, cached under a mutex |
 | `writeError` | `router/internal/proxy/proxy.go` | JSON error body, `Retry-After`, `no-store` |
@@ -54,7 +56,7 @@ Interfaces keep the handler testable: `SnapshotSource` (`Snapshot()`) and
 | `LISTEN_ADDR` | `:8080` | public listener |
 | `BASE_DOMAIN` | `app.localhost` | Host suffix |
 | `TENANT_HEADER` | `X-Tenant-ID` | header the router sets on the upstream request |
-| `TRUST_TENANT_HEADER` | `false` | **deprecated, to be removed** (see Decisions) |
+| `TRUST_TENANT_HEADER` | — | **removed**; setting it to true stops the router at startup |
 | `PROXY_TIMEOUT` | `30s` | upstream response-header timeout |
 
 ## Decisions
@@ -80,7 +82,8 @@ what they received):
 |---|---|
 | `TestRoutesTenantToItsCell` | 3.1–3.3, 3.5 |
 | `TestClientCannotSpoofTenantHeader` | 1.4, 3.3 |
-| `TestTrustedHeaderWins` | the trusted-header mode (delete with it) |
+| `TestForgedTenantHeaderDoesNotIdentify` | 1.4 |
+| `TestStripsLookalikeTenantHeaders` | 3.11 |
 | `TestRejections` | 1.3, 2.2–2.4, 2.7, 2.8, 3.9 |
 | `TestRegistryNotLoaded` | 2.1 |
 | `TestResolver` | 1.1–1.3 |

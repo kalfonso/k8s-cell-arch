@@ -37,8 +37,9 @@ least-loaded shared cell, so that shared capacity is used evenly.
 1. THE scripts SHALL apply the tenant manifests and wait for the rollout before
    inserting the tenant row, so the router never routes to a tenant whose app is
    not running.
-2. WHEN registered THE scripts SHALL check through the router that the tenant
-   answers 200 and report the serving cell.
+2. WHEN registered THE scripts SHALL create the tenant's root CA and demo
+   client certificate, update the edge trust bundle, and check through the
+   edge and router that the tenant answers 200, reporting the serving cell.
 
 ### Requirement 3: Tier sizing
 

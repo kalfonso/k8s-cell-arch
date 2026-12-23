@@ -1,32 +1,50 @@
 # Tenant isolation — Tasks
 
-Branch: `ksague/yyyy-mm-dd/tenant-isolation`
+Branch: `ksague/2026-12-23/tenant-isolation`
 
 ## Implemented
 
-- [x] 1. Router overwrites `X-Tenant-ID` / `X-Cell-ID` upstream — _2.2_
-- [x] 2. Cell load balancers reachable only on the `cells` Docker network — _3.2_
+- [x] 1. Prototype ML-DSA-65 mTLS, the SPIFFE validator and SDS hot reload in
+      Envoy 1.40.2 (findings in design.md) — _1.1–1.4, 2.2, 2.4_
+- [x] 2. Tools image (OpenSSL 3.5, curl, jq) and `tools/pki.sh`: edge CA,
+      per-tenant root CA, X.509-SVID client certs, SDS trust bundle — _1.3, 1.4, 2.1, 2.3_
+- [x] 3. `scripts/pki.sh sync|user`, `make pki`, `make cert`, `make pki-clean` — _2.1, 2.3_
+- [x] 4. `edge/envoy.yaml`: TLS 1.3, X25519MLKEM768, `mldsa65` signature
+      algorithm, SPIFFE validator via file-based SDS, Lua tenant ↔ Host check,
+      header hygiene, access log — _1.1–1.4, 2.2, 2.6, 3.1–3.5_
+- [x] 5. Compose: `edge` service on `:8443`; router tenant port no longer
+      published — _4.1_
+- [x] 6. Router: trusted-header mode removed; look-alike headers stripped
+      (tenant-routing tasks 14–16) — _3.4_
+- [x] 7. `apps/tenant-app` with unit tests; image built by `make images` and
+      imported into every cell; tenant manifest uses it — _5.1–5.3_
+- [x] 8. Onboarding creates the tenant CA and demo cert and regenerates the
+      bundle; probes go through the edge with the tenant's certificate — _2.4_
+- [x] 9. `make smoke` isolation checks; `make curl` / `scripts/tcurl.sh` — _6.1_
+- [x] 10. README, AGENTS.md and related specs updated
+
+## Verification status (2026-12-23)
+
+- [x] Unit tests: router, tenant-app.
+- [x] Live edge + router + registry (no cells: k3d not installed on this
+      machine): ML-DSA-65 / X25519MLKEM768 handshake; no certificate → TLS
+      `certificate required`; cross-tenant certificate → 403
+      `tenant_mismatch`; non-tenant Host → 400; `x_tenant_id` → 400 over
+      HTTP/1.1; valid certificate reaches the router (503 `cell_unhealthy`,
+      because there are no cells yet); trust bundle regenerated without restart;
+      router port unreachable from the host.
+- [ ] Full `make up` with cells: 200 from each tenant's cell, the tenant-app
+      `X-Tenant-ID` check, `make onboard`, `make promote`.
 
 ## Open
 
-- [ ] 3. Confirm the design decisions marked _(to confirm)_: ForwardAuth +
-      `cell-auth`, HS256 demo tokens.
-- [ ] 4. Prerequisites in tenant-routing: remove the trusted-header mode (task
-      14) and strip underscore variants (task 15). — _2.2_
-- [ ] 5. `scripts/mint-token.sh <tenant> [--ttl]` — _4.2, 4.5_
-- [ ] 6. `cell-auth` service (Go, stdlib only) with unit tests — _1.1–1.5, 2.1_
-  - [ ] 6.1 JWT HS256 verification, `exp` check, `tenant` comparison
-  - [ ] 6.2 `X-Tenant-ID` vs expected tenant check
-  - [ ] 6.3 JSON errors `unauthenticated` (401) / `tenant_mismatch` (403)
-- [ ] 7. Deploy `cell-auth` and the demo signing key Secret in `cell-system`
-      (`k8s/cell-system/cell-system.yaml.tmpl`); build and import the image
-      into every k3d cell. — _1.1_
-- [ ] 8. Per-tenant ForwardAuth `Middleware` plus the Ingress annotation in
-      `k8s/tenant/tenant.yaml.tmpl`; leave `/__cell/healthz` unauthenticated. — _1.1, 1.4, 1.6_
-- [ ] 9. Update `smoke-test.sh` and `probe` in `lib.sh` to send tokens; add the
-      Requirement 6 cases. — _6.1_
-- [ ] 10. Update `onboard`/`promote` verification to use a minted token. — _1.1_
-- [ ] 11. README: explain claim vs proof, and the new commands and error codes.
-- [ ] 12. (Later) Optional edge check in the router — _5.1, 5.2_
-- [ ] 13. (Later, production) mTLS between router and cells — _3.3_
-- [ ] 14. (Later) Revocation by `jti`, and tokens valid for several tenants — _4.3_
+- [ ] 11. A CA-mismatch test: a certificate for `spiffe://acme…` signed by
+      tenant-a's CA must fail the handshake (shown in the prototype; add it to
+      `make smoke`). — _2.2_
+- [ ] 12. Revocation: CRLs per tenant CA in the SPIFFE trust bundle, or keep
+      lifetimes short and add renewal. — non-goal today
+- [ ] 13. The base domain is hard-coded in the Envoy Lua filter; render
+      `edge/envoy.yaml` from `BASE_DOMAIN` if it ever changes.
+- [ ] 14. mTLS between router and cells (production). — _4.2_
+- [ ] 15. Envoy global connection limit (`global_downstream_max_connections`);
+      Envoy warns at startup.

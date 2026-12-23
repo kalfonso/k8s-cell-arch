@@ -1,8 +1,10 @@
 # Local Kubernetes cell-based architecture demo
 
 A local copy of a cell-based architecture, running on **OrbStack + k3d**. Every
-**cell** is its own k3s cluster. A **Go tenant router** reads a **PostgreSQL
-tenant registry** and sends each request to the cell that owns its tenant.
+**cell** is its own k3s cluster. An **Envoy edge** authenticates every request
+with a client certificate from the tenant's own post-quantum (ML-DSA)
+certificate authority. A **Go tenant router** then reads a **PostgreSQL
+tenant registry** and sends the request to the cell that owns its tenant.
 
 * Most tenants share **shared cells** (one namespace each, with quotas and
   network policy).
@@ -10,8 +12,14 @@ tenant registry** and sends each request to the cell that owns its tenant.
 * A tenant can be moved from a shared cell to its own cell with one command.
 
 ```
-                      http://<tenant>.app.localhost:8080
+              https://<tenant>.app.localhost:8443  (client certificate required)
                                      │
+                         ┌───────────▼────────────┐
+                         │  Envoy edge            │  TLS 1.3, X25519MLKEM768,
+                         │  mTLS (per-tenant CA), │  ML-DSA-65 certificates;
+                         │  cert tenant == Host?  │  403 tenant_mismatch
+                         └───────────┬────────────┘
+        docker network "edge"        │  (router has no host port)
                          ┌───────────▼────────────┐      ┌──────────────────┐
                          │  tenant router (Go)    │◄─────│  PostgreSQL       │
                          │  in-memory snapshot,   │LISTEN│  tenant registry  │
@@ -44,10 +52,9 @@ is pinned to exactly one cell.
 * **One entry point.** Clients call `https://<tenant>.<domain>/…` (JSON over
   HTTP) and never see the topology. The router picks the cell from the Host
   subdomain only, by design.
-* **The Host is a claim, not proof.** Anyone can send any Host. Protection
-  comes from the tenant's cell checking that the caller's credential was
-  issued for that tenant (planned: see
-  [`specs/tenant-isolation`](specs/tenant-isolation/requirements.md)).
+* **The Host is a claim, not proof.** Anyone can send any Host. The Envoy
+  edge checks that the caller's client certificate was issued by that
+  tenant's own CA (see [Tenant isolation](#tenant-isolation)).
 
 ### Related: AWS guidance for cell-based architecture on Amazon EKS
 
@@ -66,6 +73,7 @@ This project shows a complementary pattern, run locally:
 | Traffic to cells | Route 53 weighted DNS across identical cells | Tenant-aware Go router; each tenant pinned to one cell |
 | Cell membership | any cell can serve a request | registry maps tenant → cell (shared or dedicated) |
 | Health | Route 53 health checks, ARC | router's active probes through each cell's ingress |
+| Tenant authentication | (not covered) | Envoy mTLS with a post-quantum root CA per tenant |
 | Moving load | shift weights / zonal shift | `make promote` moves a tenant to a dedicated cell |
 | Runs on | AWS (Terraform) | a Mac (OrbStack + k3d) |
 
@@ -102,23 +110,37 @@ System → Memory limit).
 ## Quick start
 
 ```bash
-make up          # registry → cells → tenants → router → smoke test (≈3–5 min the first time)
+make up          # images → registry → PKI → cells → tenants → router → edge → smoke test
+                 # (≈3–5 min the first time)
 ```
 
 Then:
 
 ```bash
-curl -i http://tenant-a.app.localhost:8080/     # served by shared-1 (see X-Cell-ID)
-curl -i http://acme.app.localhost:8080/         # served by dedicated-acme
-make registry                                   # router's live view: cells, health, tenants
+make curl T=tenant-a                 # tenant-a's certificate → served by shared-1 (see X-Cell-ID)
+make curl T=acme                     # acme's certificate → served by dedicated-acme
+make curl T=acme AS=tenant-a         # tenant-a's certificate for acme's host → 403 tenant_mismatch
+scripts/tcurl.sh acme /orders -X POST -H 'Content-Type: application/json' -d '{"id":1}'
+make registry                        # router's live view: cells, health, tenants
 ```
 
-The demo app (`traefik/whoami`) echoes the request back, so the response shows
-`X-Tenant-ID` / `X-Cell-ID` as the router set them and the pod that answered.
+Every tenant runs the demo app (`apps/tenant-app`). It answers with JSON: the
+tenant, cell and pod that served the request, the caller's certificate identity
+(`client_id`), and an echo of a JSON body. It refuses any request whose
+`X-Tenant-ID` isn't its own tenant.
 
-> `*.localhost` resolves to 127.0.0.1 in curl, Chrome and Firefox. If something
-> doesn't resolve it, send the Host header yourself:
-> `curl -H 'Host: tenant-a.app.localhost' http://localhost:8080/`
+`make curl` runs curl inside the `cell-router/tools` image, because macOS's curl
+(LibreSSL) has neither ML-DSA nor ML-KEM. With your own curl built against
+OpenSSL ≥ 3.5:
+
+```bash
+curl --cacert pki/edge/ca.crt \
+     --cert pki/tenants/acme/users/demo.crt --key pki/tenants/acme/users/demo.key \
+     https://acme.app.localhost:8443/
+```
+
+> `*.localhost` resolves to 127.0.0.1 in curl, Chrome and Firefox. Otherwise use
+> `--connect-to ::127.0.0.1:8443` (keeps the right Host and TLS server name).
 
 ## Things to try
 
@@ -139,7 +161,11 @@ make events                      # audit trail of the move
 # 4. Scale out shared capacity
 make add-cell CELL=shared-3
 
-# 5. Registry-driven controls (the router reacts within milliseconds via NOTIFY)
+# 5. Tenant isolation (see "Tenant isolation" below)
+make curl T=acme AS=tenant-a     # 403 tenant_mismatch: the certificate is tenant-a's
+make cert T=acme U=alice         # another acme client certificate (pki/tenants/acme/users/alice.*)
+
+# 6. Registry-driven controls (the router reacts within milliseconds via NOTIFY)
 make suspend T=tenant-b          # 403
 make resume  T=tenant-b
 make cell-drain CELL=shared-2    # keeps serving, no new placements
@@ -155,7 +181,11 @@ make cell-up    CELL=shared-2
 .
 ├── AGENTS.md                 instructions for AI agents and contributors (CLAUDE.md → AGENTS.md)
 ├── specs/                    feature specs: requirements.md, design.md, tasks.md per feature
-├── docker-compose.yml        postgres + router (router joins the "cells" network)
+├── docker-compose.yml        postgres + router + Envoy edge (router joins the "cells" network)
+├── edge/envoy.yaml           Envoy edge: TLS, mTLS via SPIFFE validator, Lua tenant ↔ Host check
+├── apps/tenant-app/          demo workload every tenant runs (Go)
+├── tools/                    tools image (OpenSSL 3.5, curl, jq) + pki.sh (demo PKI)
+├── pki/                      generated: edge CA, one root CA per tenant, client certs (git-ignored)
 ├── Makefile                  everything you run
 ├── db/init/
 │   ├── 001_schema.sql        cells, tenants, tenant_events, triggers, read-only role
@@ -172,15 +202,49 @@ make cell-up    CELL=shared-2
 ├── k8s/
 │   ├── cell-system/          per-cell health endpoint (/__cell/healthz via Traefik)
 │   └── tenant/               per-tenant namespace, quota, limits, netpol, app, ingress
-└── scripts/                  create-cells, deploy-tenants, onboard, promote,
+└── scripts/                  create-cells, deploy-tenants, onboard, promote, pki, tcurl,
                               add-shared-cell, remove-cell, set-state, smoke-test, teardown
 ```
 
+## Tenant isolation
+
+The Host says which tenant a request is *for*. Anyone can send any Host, so
+the Host is a claim, not proof. The proof is a **client certificate issued by
+that tenant's own root CA**, checked by the Envoy edge on every request. Details:
+[`specs/tenant-isolation`](specs/tenant-isolation/design.md).
+
+| Request | Result |
+|---|---|
+| acme's certificate, Host `acme.app.localhost` | forwarded to the router → acme's cell |
+| no client certificate | TLS handshake refused (`certificate required`) |
+| tenant-a's certificate, Host `acme.app.localhost` | `403 tenant_mismatch` from Envoy |
+| a certificate for acme's identity signed by another CA | TLS handshake refused (SPIFFE validator) |
+| `X-Tenant-ID: acme` from the client | removed by Envoy; the router sets its own |
+| header `x_tenant_id` | `400` from Envoy (HTTP/2: stream reset) |
+
+* **Per-tenant root CA.** Each tenant is its own SPIFFE trust domain,
+  `<tenant>.tenants.app.localhost`. Client certificates carry
+  `spiffe://acme.tenants.app.localhost/user/<user>` and are valid for 7 days.
+  Envoy's SPIFFE validator checks each certificate only against its own
+  tenant's CA.
+* **Tenants are data.** `edge/envoy.yaml` has no per-tenant entries. The
+  trust bundle `pki/sds/tenant-trust.yaml` is generated from the registry, and
+  Envoy reloads it without a restart (`make onboard` does this).
+* **Post-quantum.** TLS 1.3 with hybrid **X25519MLKEM768** key exchange, and
+  **ML-DSA-65** for the edge, CA and client certificates. Set `PKI_ALG=P-384`
+  for ECDSA instead (run `make pki-clean pki` to regenerate). Envoy needs
+  ML-DSA keys in seed-only form and `mldsa65` in `signature_algorithms`; both
+  are handled here.
+* Moving a tenant to another cell (`make promote`) doesn't change its
+  certificates.
+* The demo CA keys are unencrypted files under `pki/`. That's for the demo only.
+
 ## How a request is routed
 
+0. **Authenticate at the edge** (Envoy, above): the client certificate's
+   tenant must equal the Host's tenant.
 1. **Identify the tenant** from the Host: `tenant-a.app.localhost` → `tenant-a`.
-   (`TRUST_TENANT_HEADER=true` makes the router use `X-Tenant-ID` first. This
-   mode is **deprecated** and will be removed: a client can forge the header.)
+   The tenant is never read from a header.
 2. **Look the tenant up** in the in-memory registry snapshot. The request path
    never touches Postgres.
 3. **Check the tenant's state**: `suspended` → 403, `migrating` → 503 with `Retry-After`.
@@ -219,11 +283,10 @@ probed straight away.
 | Env var | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | (required) | registry DSN (compose uses the read-only `router_ro` role) |
-| `LISTEN_ADDR` | `:8080` | tenant traffic |
+| `LISTEN_ADDR` | `:8080` | tenant traffic (from the edge only; not published on the host) |
 | `ADMIN_ADDR` | `:9090` | `/healthz`, `/readyz`, `/debug/registry`, `/metrics` |
 | `BASE_DOMAIN` | `app.localhost` | tenant = first label of `<tenant>.<BASE_DOMAIN>` |
 | `TENANT_HEADER` | `X-Tenant-ID` | header the router sets on the upstream request |
-| `TRUST_TENANT_HEADER` | `false` | **deprecated**: accept the tenant from the client header; will be removed |
 | `REFRESH_INTERVAL` | `30s` | periodic full reload |
 | `HEALTH_PATH` | `/__cell/healthz` | cell probe path |
 | `HEALTH_INTERVAL` / `HEALTH_TIMEOUT` | `5s` / `2s` | probe cadence and timeout |
@@ -289,18 +352,25 @@ make test-integration   # registry against a throwaway Postgres with the real sc
   and that Traefik is running in `kube-system`.
 * **404 `unknown_tenant`**: the tenant isn't in the registry (`make psql`,
   `SELECT * FROM tenants;`).
-* **Port 8080 or 5432 already in use**: change the left side of the port
-  mappings in `docker-compose.yml`. For a different router port, also set
-  `ROUTER_URL=http://localhost:<port>` for the scripts.
+* **Port 8443, 5432, 9090 or 9901 already in use**: change the left side of
+  the port mappings in `docker-compose.yml`. (`make curl` and the scripts talk
+  to the edge over the Docker network, so they keep working.)
+* **`curl: (56) … certificate required`**: no client certificate was sent.
+  Use `make curl` or pass `--cert/--key`.
+* **`403 tenant_mismatch`**: the certificate belongs to another tenant than
+  the Host.
+* **TLS errors with your own curl**: it needs OpenSSL ≥ 3.5 for ML-DSA. Use
+  `make curl`, or switch to `PKI_ALG=P-384`.
 * **Router logs**: `make logs`. Set `LOG_LEVEL=debug` in compose to log every request.
 
 ## Moving toward production
 
-* Run the router as several replicas behind an L4 load balancer (or put Envoy
-  in front, driven by the same registry). It's stateless, so this is straightforward.
-* Keep the Host as the routing key, and check a verified credential for the
-  tenant on every request: in the cell (see `specs/tenant-isolation`), and
-  optionally also at the edge for early rejection. Use mTLS between router and cells.
+* Run the router and the Envoy edge as several replicas behind an L4 load
+  balancer. Both are stateless, so this is straightforward.
+* Keep each tenant's root CA offline or in an HSM, issue from an intermediate,
+  and enrol users through an identity service rather than a script.
+* Use mTLS between the router and the cells, so a cell accepts tenant traffic
+  only from the router.
 * Store the registry in a managed Postgres with a replica. The router already
   tolerates outages.
 * Deploy cells with GitOps (an Argo CD ApplicationSet with a cluster

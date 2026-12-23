@@ -39,11 +39,12 @@ that my requests reach my data without knowing the topology.
    `400 tenant_not_identified`.
 4. THE router SHALL take the tenant ID only from the Host. It SHALL NOT read
    the tenant from `TENANT_HEADER` (default `X-Tenant-ID`) or any other
-   client-supplied header. **(planned)** — the code still has the
-   `TRUST_TENANT_HEADER` option; removal is tracked in `tasks.md`.
+   client-supplied header. The removed `TRUST_TENANT_HEADER` option makes the
+   router refuse to start if it is set to true.
 5. THE router SHALL treat the Host label as a routing claim only: routing a
    request to a tenant's cell SHALL NOT be taken as proof that the caller may
-   act for that tenant (see tenant-isolation).
+   act for that tenant. The Envoy edge in front of the router checks that
+   (see tenant-isolation).
 
 ### Requirement 2: Decide whether the tenant can be served
 
@@ -106,7 +107,7 @@ route it and the app knows who is calling.
 11. THE router SHALL remove from the upstream request any client header whose
     name matches `TENANT_HEADER` or `X-Cell-ID` when `_` is read as `-`
     (e.g. `x_tenant_id`), so backends that treat the two as the same cannot
-    receive a forged value. **(planned)**
+    receive a forged value.
 
 ### Requirement 4: Error contract
 
