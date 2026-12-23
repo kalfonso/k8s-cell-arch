@@ -22,13 +22,16 @@ type config struct {
 	Cell         string
 	Pod          string
 	TenantHeader string
+	HealthPath   string // optional extra health path, e.g. /__cell/healthz for cell-health
 }
 
 func newHandler(cfg config) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("ok\n"))
-	})
+	health := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) }
+	mux.HandleFunc("GET /healthz", health)
+	if cfg.HealthPath != "" && cfg.HealthPath != "/healthz" {
+		mux.HandleFunc("GET "+cfg.HealthPath, health)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get(cfg.TenantHeader); got != cfg.Tenant {
 			writeJSON(w, http.StatusForbidden, map[string]string{
@@ -95,6 +98,7 @@ func main() {
 		Cell:         os.Getenv("CELL_ID"),
 		Pod:          env("POD_NAME", "unknown"),
 		TenantHeader: env("TENANT_HEADER", "X-Tenant-ID"),
+		HealthPath:   os.Getenv("HEALTH_PATH"),
 	}
 	if cfg.Tenant == "" {
 		log.Error("TENANT_ID is required")

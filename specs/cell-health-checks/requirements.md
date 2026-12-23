@@ -3,7 +3,7 @@
 ## Introduction
 
 The router actively probes every registered cell through the same path tenant
-traffic takes (cell load balancer → Traefik ingress → pod). A cell failing its
+traffic takes (cell load balancer → the cell's ingress controller → pod). A cell failing its
 checks gets no traffic: its tenants receive `503 cell_unhealthy` while tenants
 in other cells are unaffected. This is the blast-radius containment the demo
 shows with `make cell-stop`.
@@ -54,5 +54,7 @@ shows with `make cell-stop`.
 
 1. Every cell SHALL run a `cell-health` deployment (2 replicas) in the
    `cell-system` namespace, exposed by an Ingress on path `/__cell/healthz`
-   with no host rule, so it answers for any Host.
+   with no host rule, so it answers for any Host. It runs `tenant-app` with
+   `HEALTH_PATH=/__cell/healthz` (the same image as every tenant, already in
+   every cell).
 2. THE tenant ingresses (host rules) SHALL take precedence for tenant hostnames.

@@ -70,3 +70,27 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("healthz %d", rec.Code)
 	}
 }
+
+func TestExtraHealthPath(t *testing.T) {
+	c := config{Tenant: "cell-system", TenantHeader: "X-Tenant-ID", HealthPath: "/__cell/healthz"}
+	tests := []struct {
+		path string
+		want int
+	}{
+		{"/__cell/healthz", 200}, // the extra health path, no tenant header needed
+		{"/healthz", 200},
+		{"/__cell/other", 403}, // everything else still needs the tenant header
+	}
+	for _, tc := range tests {
+		rec := httptest.NewRecorder()
+		newHandler(c).ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+		if rec.Code != tc.want {
+			t.Errorf("GET %s = %d, want %d", tc.path, rec.Code, tc.want)
+		}
+	}
+	rec := httptest.NewRecorder()
+	newHandler(cfg).ServeHTTP(rec, httptest.NewRequest("GET", "/__cell/healthz", nil))
+	if rec.Code != 403 {
+		t.Errorf("without HEALTH_PATH, /__cell/healthz = %d, want 403", rec.Code)
+	}
+}

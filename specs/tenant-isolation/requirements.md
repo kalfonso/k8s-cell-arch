@@ -108,10 +108,11 @@ sending my hostname.
 
 1. Every tenant SHALL run the demo app `tenant-app` in every cell (shared and
    dedicated).
-2. IF a request's `X-Tenant-ID` differs from the app's own `TENANT_ID` THEN THE
+2. IF a request's `X-Tenant-ID` differs from the app's `TENANT_ID` THEN THE
    app SHALL respond `403 tenant_mismatch` (detects misrouting or a bypassed
    router).
-3. THE app SHALL answer `GET /healthz` with 200 for probes, and every other
+3. THE app SHALL answer `GET /healthz` (and `GET $HEALTH_PATH` when set) with
+   200 for probes, and every other
    request with JSON containing tenant, cell, pod, client ID, method, path and
    a JSON echo of the request body.
 

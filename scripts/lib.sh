@@ -95,7 +95,8 @@ import_app_image() {
 apply_cell_system() {
   local cell="$1" ctx="$2"
   log "installing cell-system in $cell"
-  render "$ROOT/k8s/cell-system/cell-system.yaml.tmpl" CELL="$cell" |
+  render "$ROOT/k8s/cell-system/cell-system.yaml.tmpl" CELL="$cell" \
+    APP_IMAGE="$APP_IMAGE" APP_IMAGE_ID="$(app_image_id)" |
     kubectl --context "$ctx" apply -f - >/dev/null
   wait_for_ingress_crd "$ctx"
   kubectl --context "$ctx" -n cell-system rollout status deploy/cell-health --timeout=180s >/dev/null

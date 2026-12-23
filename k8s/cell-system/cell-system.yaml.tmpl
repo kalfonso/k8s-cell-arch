@@ -1,6 +1,9 @@
-# Per-cell system components. Rendered with __CELL__ = cell id.
-# Exposes /__cell/healthz through the cell's own ingress controller so the
-# router's health probe exercises the full path: LB -> Traefik -> pod.
+# Per-cell system components. Rendered with:
+#   __CELL__ cell id   __APP_IMAGE__ __APP_IMAGE_ID__ (the demo app image, see k8s/tenant)
+# Exposes /__cell/healthz through the cell's own ingress controller (k3s's
+# bundled Traefik) so the router's health probe exercises the full path:
+# LB -> ingress controller -> pod. The pod is tenant-app with HEALTH_PATH set;
+# every other path answers 403.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -22,19 +25,27 @@ spec:
   template:
     metadata:
       labels: {app: cell-health}
+      annotations:
+        cell-router/app-image-id: "__APP_IMAGE_ID__"
     spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
         seccompProfile: {type: RuntimeDefault}
       containers:
-        - name: whoami
-          image: traefik/whoami:v1.10
-          args: ["--port=8080", "--name=cell-health@__CELL__"]
+        - name: cell-health
+          image: __APP_IMAGE__
+          imagePullPolicy: Never   # imported into the cell by k3d image import
+          env:
+            - {name: TENANT_ID, value: cell-system}
+            - {name: CELL_ID, value: __CELL__}
+            - {name: HEALTH_PATH, value: /__cell/healthz}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
           ports:
             - containerPort: 8080
           readinessProbe:
-            httpGet: {path: /health, port: 8080}
+            httpGet: {path: /healthz, port: 8080}
             periodSeconds: 5
           resources:
             requests: {cpu: 10m, memory: 16Mi}

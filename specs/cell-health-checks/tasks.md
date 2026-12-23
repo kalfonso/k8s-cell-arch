@@ -9,6 +9,7 @@
 - [x] 5. Config validation for thresholds — _2.7_
 - [x] 6. `cell-system` health deployment + any-host ingress — _3.1, 3.2_
 - [x] 7. Threshold unit test
+- [x] 7a. `cell-health` runs `tenant-app` (`HEALTH_PATH=/__cell/healthz`) instead of `traefik/whoami` — _3.1_
 
 ## Open (known gaps)
 
