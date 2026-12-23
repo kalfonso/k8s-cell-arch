@@ -17,7 +17,7 @@ help: ## Show targets
 up: prereqs network images db pki cells tenants router edge smoke ## Create everything: registry, PKI, cells, tenants, router, edge
 	@echo
 	@echo "Try:  make curl T=tenant-a"
-	@echo "      make curl T=acme AS=tenant-a      # another tenant's certificate -> 403"
+	@echo "      make curl T=acme CERT=tenant-a    # another tenant's certificate -> 403"
 	@echo "      make registry"
 
 prereqs: ## Check required tools
@@ -97,10 +97,9 @@ suspend: ## Suspend a tenant (403): make suspend T=tenant-b
 resume: ## Resume a tenant: make resume T=tenant-b
 	scripts/set-state.sh tenant $(T) active
 
-# AS is also a make built-in (the assembler, "as"): only honour one the user set.
-curl: ## Call a tenant through the edge: make curl T=acme [AS=tenant-a] [P=/path]
-	@test -n "$(T)" || { echo "usage: make curl T=<tenant> [AS=<cert-tenant>] [P=/path]"; exit 1; }
-	@scripts/tcurl.sh $(T) $(if $(filter-out default,$(origin AS)),--as $(AS)) $(if $(P),$(P)) -i
+curl: ## Call a tenant through the edge: make curl T=acme [CERT=tenant-a] [P=/path]
+	@test -n "$(T)" || { echo "usage: make curl T=<tenant> [CERT=<cert-tenant>] [P=/path]"; exit 1; }
+	@scripts/tcurl.sh $(T) $(if $(CERT),--as $(CERT)) $(if $(P),$(P)) -i
 
 cert: ## Issue a client certificate: make cert T=acme U=alice
 	@test -n "$(T)" -a -n "$(U)" || { echo "usage: make cert T=<tenant> U=<user>"; exit 1; }

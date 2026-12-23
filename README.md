@@ -119,7 +119,7 @@ Then:
 ```bash
 make curl T=tenant-a                 # tenant-a's certificate → served by shared-1 (see X-Cell-ID)
 make curl T=acme                     # acme's certificate → served by dedicated-acme
-make curl T=acme AS=tenant-a         # tenant-a's certificate for acme's host → 403 tenant_mismatch
+make curl T=acme CERT=tenant-a       # tenant-a's certificate for acme's host → 403 tenant_mismatch
 scripts/tcurl.sh acme /orders -X POST -H 'Content-Type: application/json' -d '{"id":1}'
 make registry                        # router's live view: cells, health, tenants
 ```
@@ -162,7 +162,7 @@ make events                      # audit trail of the move
 make add-cell CELL=shared-3
 
 # 5. Tenant isolation (see "Tenant isolation" below)
-make curl T=acme AS=tenant-a     # 403 tenant_mismatch: the certificate is tenant-a's
+make curl T=acme CERT=tenant-a   # 403 tenant_mismatch: the certificate is tenant-a's
 make cert T=acme U=alice         # another acme client certificate (pki/tenants/acme/users/alice.*)
 
 # 6. Registry-driven controls (the router reacts within milliseconds via NOTIFY)
