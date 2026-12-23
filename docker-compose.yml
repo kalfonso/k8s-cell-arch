@@ -1,7 +1,11 @@
-# Edge services for the local cell architecture.
-# The k3d cells are created separately (make cells) on the external "cells"
+# Services for the local Kubernetes cell architecture.
+#
+#   client --TLS/mTLS :8443--> edge (Envoy) --edge network--> router --K8s cells network--> K8s cells
+#
+# The K8s cells are created separately (make cells) on the external "cells"
 # network; the router joins that network so it can reach every cell's
 # load balancer by container name, e.g. http://k3d-shared-1-serverlb:80.
+# The router's tenant port is NOT published: only the edge can reach it.
 
 name: cell-router
 
@@ -38,7 +42,6 @@ services:
       # read-only role created by db/init/001_schema.sql
       DATABASE_URL: "postgres://router_ro:router_ro@postgres:5432/registry?sslmode=disable"
       BASE_DOMAIN: "app.localhost"
-      TRUST_TENANT_HEADER: "false"
       REFRESH_INTERVAL: "30s"
       HEALTH_PATH: "/__cell/healthz"
       HEALTH_INTERVAL: "5s"
@@ -48,9 +51,24 @@ services:
       PROXY_TIMEOUT: "30s"
       LOG_LEVEL: "info"
     ports:
-      - "8080:8080"             # tenant traffic: http://<tenant>.app.localhost:8080
+      # Tenant traffic (:8080) is deliberately not published; it arrives via the edge.
       - "127.0.0.1:9090:9090"   # admin: /debug/registry, /metrics, /readyz
     networks: [edge, cells]
+
+  edge:
+    image: envoyproxy/envoy:v1.40.2
+    restart: unless-stopped
+    depends_on:
+      router:
+        condition: service_healthy
+    command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]
+    volumes:
+      - ./edge/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - ./pki:/pki:ro           # edge cert, tenant CAs, generated trust bundle (make pki)
+    ports:
+      - "8443:8443"             # tenant traffic: https://<tenant>.app.localhost:8443 (mTLS)
+      - "127.0.0.1:9901:9901"   # Envoy admin
+    networks: [edge]
 
 volumes:
   pgdata:

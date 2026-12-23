@@ -3,3 +3,4 @@ router/bin/
 *.out
 .DS_Store
 scripts/hooks/migrate-data.sh
+pki/
