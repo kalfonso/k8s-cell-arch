@@ -148,11 +148,6 @@ tools() {
     -e PKI_ALG="$PKI_ALG" -e BASE_DOMAIN="$BASE_DOMAIN" "$TOOLS_IMAGE" "$@"
 }
 
-# tjq <jq args...> : jq from the tools image, reading JSON on stdin. Needs -i,
-# which tools() must not have: inside a `while read` loop docker -i would
-# swallow the loop's remaining input.
-tjq() { docker run --rm -i "$TOOLS_IMAGE" jq "$@"; }
-
 # tools_offline <cmd...> : same, without the edge network (works before compose is up).
 tools_offline() {
   docker run --rm -v "$ROOT/pki":/pki \

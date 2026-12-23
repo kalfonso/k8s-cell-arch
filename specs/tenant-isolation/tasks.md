@@ -22,6 +22,7 @@ Branch: `ksague/2026-12-23/tenant-isolation`
       bundle; probes go through the edge with the tenant's certificate — _2.4_
 - [x] 9. `make smoke` isolation checks; `make curl` / `scripts/tcurl.sh` — _6.1_
 - [x] 10. README, AGENTS.md and related specs updated
+- [x] 10a. Smoke test ported from bash to Go (`smoke/`), with unit tests — _6.1_
 
 ## Verification status (2026-12-23)
 

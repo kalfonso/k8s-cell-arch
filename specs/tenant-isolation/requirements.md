@@ -119,7 +119,7 @@ sending my hostname.
 
 #### Acceptance criteria
 
-1. WHEN the smoke test runs THE scripts SHALL check, for every active tenant,
+1. WHEN the smoke test (`smoke/`) runs IT SHALL check, for every active tenant,
    that its own certificate gets 200 from the expected cell, and for the demo
    pair (tenant-a, acme):
    * no certificate → TLS handshake refused;

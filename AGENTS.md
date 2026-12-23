@@ -31,6 +31,7 @@ This is a demo. Prefer clarity and correctness over features.
 | `router/` | Go module `github.com/example/cell-router/router` (Go 1.27, only dependency `github.com/lib/pq`) |
 | `edge/envoy.yaml` | Envoy edge (v1.40.2): TLS 1.3 + ML-KEM, mTLS (SPIFFE validator, per-tenant CA via SDS file), Lua tenant ↔ Host check |
 | `apps/tenant-app/` | demo workload every tenant runs (Go, stdlib only) |
+| `smoke/` | end-to-end smoke test (Go module; `lib/pq` to read the registry as `router_ro`) |
 | `tools/` | tools image (OpenSSL 3.5, curl, jq) and `pki.sh`; macOS LibreSSL lacks ML-DSA |
 | `pki/` | generated demo PKI (git-ignored) |
 | `router/cmd/router/main.go` | wiring, admin server, `-healthcheck` flag |
@@ -51,7 +52,7 @@ This is a demo. Prefer clarity and correctness over features.
 
 ```bash
 make help              # list targets
-make test              # router + tenant-app unit tests (local Go, else a golang:1.27 container)
+make test              # router, tenant-app and smoke unit tests (local Go, else a golang:1.27 container)
 make test-integration  # registry tests against a throwaway Postgres with the real schema
 make up                # full local environment (needs OrbStack running, k3d, kubectl)
 make smoke             # one request per tenant through edge + router, plus isolation checks

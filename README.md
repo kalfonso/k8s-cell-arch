@@ -184,6 +184,7 @@ make cell-up    CELL=shared-2
 ├── docker-compose.yml        postgres + router + Envoy edge (router joins the "cells" network)
 ├── edge/envoy.yaml           Envoy edge: TLS, mTLS via SPIFFE validator, Lua tenant ↔ Host check
 ├── apps/tenant-app/          demo workload every tenant runs (Go)
+├── smoke/                    end-to-end smoke test (Go: ML-KEM + ML-DSA mTLS, reads the registry)
 ├── tools/                    tools image (OpenSSL 3.5, curl, jq) + pki.sh (demo PKI)
 ├── pki/                      generated: edge CA, one root CA per tenant, client certs (git-ignored)
 ├── Makefile                  everything you run
@@ -203,7 +204,7 @@ make cell-up    CELL=shared-2
 │   ├── cell-system/          per-cell health endpoint (/__cell/healthz via Traefik)
 │   └── tenant/               per-tenant namespace, quota, limits, netpol, app, ingress
 └── scripts/                  create-cells, deploy-tenants, onboard, promote, pki, tcurl,
-                              add-shared-cell, remove-cell, set-state, smoke-test, teardown
+                              add-shared-cell, remove-cell, set-state, teardown
 ```
 
 ## Tenant isolation

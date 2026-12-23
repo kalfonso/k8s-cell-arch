@@ -54,8 +54,12 @@ edge: router ## Start the Envoy edge on :8443 (TLS 1.3, mTLS, tenant check)
 	@for i in $$(seq 1 30); do curl -sf http://127.0.0.1:9901/ready >/dev/null && break; sleep 1; done
 	@curl -sf http://127.0.0.1:9901/ready >/dev/null && echo "edge ready on :8443 (admin 127.0.0.1:9901)"
 
-smoke: ## Check routing and tenant isolation through the edge
-	scripts/smoke-test.sh
+smoke: ## Check routing and tenant isolation through the edge (Go: smoke/)
+	@if command -v go >/dev/null && go version >/dev/null 2>&1; then cd smoke && go run .; \
+	else docker run --rm --network cell-router_edge -v "$$PWD":/src -w /src/smoke \
+	  -e EDGE_ADDR=edge:8443 -e PKI_DIR=/src/pki \
+	  -e DATABASE_URL="postgres://router_ro:router_ro@postgres:5432/registry?sslmode=disable" \
+	  golang:1.27-alpine go run .; fi
 
 # ---------------------------------------------------------------- operations
 onboard: ## Onboard a tenant: make onboard T=globex [TIER=premium] [CELL=shared-2]
@@ -119,8 +123,8 @@ events: ## Show the tenant audit trail
 	@$(PSQL) -c "SELECT at, tenant_id, event, from_cell, to_cell, from_state, to_state FROM tenant_events ORDER BY at DESC LIMIT 30;"
 
 # ---------------------------------------------------------------- tests
-test: ## Unit tests: router and tenant app (uses local Go, else a Go container)
-	@for m in router apps/tenant-app; do \
+test: ## Unit tests: router, tenant app, smoke (uses local Go, else a Go container)
+	@for m in router apps/tenant-app smoke; do \
 	  if command -v go >/dev/null && go version >/dev/null 2>&1; then (cd $$m && go test ./...) || exit 1; \
 	  else docker run --rm -v "$$PWD/$$m":/src -w /src golang:1.27-alpine go test ./... || exit 1; fi; \
 	done

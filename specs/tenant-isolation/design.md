@@ -110,4 +110,12 @@ project's choice. Sources: [REST API](https://buildkite.com/docs/apis/rest-api),
 
 * `apps/tenant-app` unit tests: tenant mismatch, JSON echo, health.
 * Router unit tests: the trusted-header mode is gone; header look-alikes are stripped.
-* `make smoke`: Requirement 6 cases through the real edge.
+* `make smoke`: Requirement 6 cases through the real edge. A Go program
+  (`smoke/`): Go 1.27's `crypto/tls` does X25519MLKEM768 and ML-DSA-65 client
+  certificates (seed-only PKCS#8 keys) natively, so it runs on the host with
+  no curl container. It reads tenants from the registry as `router_ro`.
+  Without local Go, `make smoke` runs it in `golang:1.27-alpine` on the edge
+  network.
+* `smoke/` unit tests: a fake edge with each flaw switched on (no-cert
+  accepted, cross-tenant served, header trusted, underscore passed, wrong
+  cell) must fail the run; `EdgeClient` against a local mTLS server.
