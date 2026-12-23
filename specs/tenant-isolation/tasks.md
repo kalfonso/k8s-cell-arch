@@ -33,8 +33,12 @@ Branch: `ksague/2026-12-23/tenant-isolation`
       HTTP/1.1; valid certificate reaches the router (503 `cell_unhealthy`,
       because there are no cells yet); trust bundle regenerated without restart;
       router port unreachable from the host.
-- [ ] Full `make up` with cells: 200 from each tenant's cell, the tenant-app
-      `X-Tenant-ID` check, `make onboard`, `make promote`.
+- [x] Full `make up` with cells: `make smoke` passes; 200 from each tenant's
+      cell (tenant-app pod in the reply) and all four isolation checks.
+      Found and fixed on the way: the smoke test's `jq` got no stdin (`tjq`
+      helper), and the cell load balancer did not forward port 80
+      (cell-provisioning 1.8).
+- [ ] `make onboard` and `make promote` end to end through the edge.
 
 ## Open
 

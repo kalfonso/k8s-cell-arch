@@ -32,6 +32,9 @@ can be removed.
 6. WHEN a cell is created THE scripts SHALL install `cell-system`, wait for
    Traefik and wait for the `cell-health` rollout.
 7. THE cell's endpoint SHALL be `http://k3d-<cell>-serverlb:80`.
+8. THE cell's k3d load balancer SHALL map port 80 (`127.0.0.1::80@loadbalancer`):
+   k3d's serverlb forwards only mapped ports, so without it the endpoint
+   refuses connections. The host side binds loopback only.
 
 ### Requirement 2: Add a shared cell
 

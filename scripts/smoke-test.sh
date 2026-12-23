@@ -16,7 +16,7 @@ fail=0
 while IFS='|' read -r tenant cell state; do
   out="$(edge_curl "$tenant" "$tenant" -w '\n%{http_code} %header{x-cell-id}' 2>/dev/null || true)"
   read -r code served <<<"$(tail -n1 <<<"$out")"
-  pod="$(sed '$d' <<<"$out" | tools jq -r '.pod // "-"' 2>/dev/null || echo -)"
+  pod="$(sed '$d' <<<"$out" | tjq -r '.pod // "-"' 2>/dev/null || echo -)"
   printf '%-16s %-18s %-10s %-6s %-18s %s\n' "$tenant" "$cell" "$state" "${code:-000}" "${served:--}" "${pod:--}"
   if [[ "$state" == "active" && ( "$code" != "200" || "$served" != "$cell" ) ]]; then
     fail=1
@@ -36,10 +36,10 @@ if active tenant-a && active acme; then
   edge_curl - acme -o /dev/null >/dev/null 2>&1 && got=accepted || got=refused
   check "no client certificate -> TLS handshake refused" refused "$got"
 
-  got="$(edge_curl tenant-a acme 2>/dev/null | tools jq -r '.error' 2>/dev/null || true)"
+  got="$(edge_curl tenant-a acme 2>/dev/null | tjq -r '.error' 2>/dev/null || true)"
   check "tenant-a certificate, Host acme -> 403 tenant_mismatch" tenant_mismatch "$got"
 
-  got="$(edge_curl tenant-a tenant-a -H 'X-Tenant-ID: acme' 2>/dev/null | tools jq -r '.tenant' 2>/dev/null || true)"
+  got="$(edge_curl tenant-a tenant-a -H 'X-Tenant-ID: acme' 2>/dev/null | tjq -r '.tenant' 2>/dev/null || true)"
   check "forged X-Tenant-ID: acme -> served as tenant-a" tenant-a "$got"
 
   # HTTP/1.1: Envoy answers 400. (Over HTTP/2 it resets the stream instead.)
