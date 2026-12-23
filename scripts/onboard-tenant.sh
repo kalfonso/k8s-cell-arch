@@ -5,9 +5,11 @@
 #
 # Without --cell the least-loaded active shared cell with free capacity is
 # chosen. The workload is deployed BEFORE the registry row is written, so the
-# router never sends traffic to a tenant whose app isn't running yet.
+# router never sends traffic to a tenant whose app isn't running yet. Then the
+# tenant gets its own root CA and a demo client certificate, and the edge trust
+# bundle is regenerated (Envoy reloads it without a restart).
 source "$(dirname "$0")/lib.sh"
-need docker kubectl
+need docker kubectl k3d
 
 usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 
@@ -60,10 +62,14 @@ psql_q -v tenant="$tenant" -v name="$name" -v tier="$tier" -v cell="$cell" <<'SQ
 INSERT INTO tenants (id, name, tier, cell_id) VALUES (:'tenant', :'name', :'tier', :'cell');
 SQL
 
-sleep 1
+log "creating $tenant's root CA and $DEMO_USER client certificate ($PKI_ALG)"
+pki_tenant "$tenant"
+pki_bundle >/dev/null
+
+sleep 2
 read -r code served < <(probe "$tenant")
 if [[ "$code" == "200" ]]; then
-  ok "$tenant is live: http://$tenant.$BASE_DOMAIN:8080  (cell: $served)"
+  ok "$tenant is live: https://$tenant.$BASE_DOMAIN:$EDGE_PORT  (cell: $served; try: scripts/tcurl.sh $tenant)"
 else
   warn "router returned $code for $tenant; check 'make registry' and 'make logs'"
 fi

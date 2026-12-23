@@ -5,18 +5,19 @@ COMPOSE := docker compose
 PSQL    := $(COMPOSE) exec postgres psql -U registry -d registry
 ADMIN   := http://127.0.0.1:9090
 
-.PHONY: help up prereqs network db cells tenants router smoke \
+.PHONY: help up prereqs network images db pki cells tenants router edge smoke \
         onboard promote add-cell cell-stop cell-start cell-drain cell-down cell-up \
-        suspend resume registry metrics logs psql events \
-        test test-integration stop start clean
+        suspend resume curl cert registry metrics logs psql events \
+        test test-integration stop start clean pki-clean
 
 help: ## Show targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-18s\033[0m %s\n",$$1,$$2}' $(MAKEFILE_LIST)
 
 # ---------------------------------------------------------------- bring-up
-up: prereqs network db cells tenants router smoke ## Create everything: registry, cells, tenants, router
+up: prereqs network images db pki cells tenants router edge smoke ## Create everything: registry, PKI, cells, tenants, router, edge
 	@echo
-	@echo "Try:  curl -i http://tenant-a.app.localhost:8080/"
+	@echo "Try:  make curl T=tenant-a"
+	@echo "      make curl T=acme AS=tenant-a      # another tenant's certificate -> 403"
 	@echo "      make registry"
 
 prereqs: ## Check required tools
@@ -27,20 +28,33 @@ prereqs: ## Check required tools
 network:
 	@docker network inspect cells >/dev/null 2>&1 || docker network create cells >/dev/null
 
+images: ## Build the tools image (OpenSSL 3.5, curl) and the demo tenant app image
+	docker build -q -t cell-router/tools:dev tools >/dev/null
+	docker build -q -t cell-router/tenant-app:dev apps/tenant-app >/dev/null
+	@echo "images built"
+
 db: network ## Start PostgreSQL (tenant registry)
 	$(COMPOSE) up -d --wait postgres
 
-cells: db ## Create a k3d cluster for every cell in the registry
+pki: db ## Edge cert + a root CA and demo client cert per tenant (PKI_ALG=ML-DSA-65|P-384)
+	scripts/pki.sh sync
+
+cells: db ## Create a k3d cluster for every cell in the registry (imports the app image)
 	scripts/create-cells.sh
 
 tenants: db ## Deploy every tenant to its cell
 	scripts/deploy-tenants.sh
 
-router: network db ## Build and start the tenant router
+router: network db ## Build and start the tenant router (internal only)
 	$(COMPOSE) up -d --build --wait router
-	@curl -sf $(ADMIN)/readyz >/dev/null && echo "router ready on :8080 (admin :9090)"
+	@curl -sf $(ADMIN)/readyz >/dev/null && echo "router ready (admin :9090)"
 
-smoke: ## Send a request per tenant through the router
+edge: router ## Start the Envoy edge on :8443 (TLS 1.3, mTLS, tenant check)
+	$(COMPOSE) up -d edge
+	@for i in $$(seq 1 30); do curl -sf http://127.0.0.1:9901/ready >/dev/null && break; sleep 1; done
+	@curl -sf http://127.0.0.1:9901/ready >/dev/null && echo "edge ready on :8443 (admin 127.0.0.1:9901)"
+
+smoke: ## Check routing and tenant isolation through the edge
 	scripts/smoke-test.sh
 
 # ---------------------------------------------------------------- operations
@@ -79,6 +93,14 @@ suspend: ## Suspend a tenant (403): make suspend T=tenant-b
 resume: ## Resume a tenant: make resume T=tenant-b
 	scripts/set-state.sh tenant $(T) active
 
+curl: ## Call a tenant through the edge: make curl T=acme [AS=tenant-a] [P=/path]
+	@test -n "$(T)" || { echo "usage: make curl T=<tenant> [AS=<cert-tenant>] [P=/path]"; exit 1; }
+	@scripts/tcurl.sh $(T) $(if $(AS),--as $(AS)) $(if $(P),$(P)) -i
+
+cert: ## Issue a client certificate: make cert T=acme U=alice
+	@test -n "$(T)" -a -n "$(U)" || { echo "usage: make cert T=<tenant> U=<user>"; exit 1; }
+	scripts/pki.sh user $(T) $(U)
+
 # ---------------------------------------------------------------- inspection
 registry: ## Show the router's live view: cells, health, tenants
 	@curl -s $(ADMIN)/debug/registry | (command -v jq >/dev/null && jq . || cat)
@@ -96,9 +118,11 @@ events: ## Show the tenant audit trail
 	@$(PSQL) -c "SELECT at, tenant_id, event, from_cell, to_cell, from_state, to_state FROM tenant_events ORDER BY at DESC LIMIT 30;"
 
 # ---------------------------------------------------------------- tests
-test: ## Router unit tests (uses local Go, else a Go container)
-	@if command -v go >/dev/null; then cd router && go test ./...; \
-	else docker run --rm -v "$$PWD/router":/src -w /src golang:1.24-alpine go test ./...; fi
+test: ## Unit tests: router and tenant app (uses local Go, else a Go container)
+	@for m in router apps/tenant-app; do \
+	  if command -v go >/dev/null && go version >/dev/null 2>&1; then (cd $$m && go test ./...) || exit 1; \
+	  else docker run --rm -v "$$PWD/$$m":/src -w /src golang:1.24-alpine go test ./... || exit 1; fi; \
+	done
 
 test-integration: ## Registry tests against a throwaway Postgres with the real schema
 	@docker rm -f cell-router-it >/dev/null 2>&1 || true
@@ -124,6 +148,10 @@ start: network ## Start everything again after 'make stop'
 	$(COMPOSE) up -d --wait postgres
 	-@for c in $$(k3d cluster list --no-headers 2>/dev/null | awk '{print $$1}' | grep -E '^(shared-|dedicated-)'); do k3d cluster start $$c; done
 	$(COMPOSE) up -d --wait router
+	$(COMPOSE) up -d edge
 
-clean: ## Delete all cells, containers and registry data
+clean: ## Delete all cells, containers and registry data (keeps pki/)
 	scripts/teardown.sh
+
+pki-clean: ## Delete all demo CAs and certificates in pki/ (e.g. to switch PKI_ALG)
+	rm -rf pki

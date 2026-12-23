@@ -4,8 +4,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASE_DOMAIN="${BASE_DOMAIN:-app.localhost}"
-ROUTER_URL="${ROUTER_URL:-http://localhost:8080}"
+EDGE_PORT="${EDGE_PORT:-8443}"
+EDGE_NETWORK="cell-router_edge"          # compose project "cell-router", network "edge"
 CELLS_NETWORK="cells"
+PKI_ALG="${PKI_ALG:-ML-DSA-65}"          # ML-DSA-65 | P-384 (see specs/tenant-isolation)
+TOOLS_IMAGE="cell-router/tools:dev"      # OpenSSL 3.5 + curl + jq (tools/Dockerfile)
+APP_IMAGE="cell-router/tenant-app:dev"   # demo tenant workload (apps/tenant-app)
+DEMO_USER="demo"                         # client certificate minted for every tenant
 COMPOSE=(docker compose -f "$ROOT/docker-compose.yml")
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -64,14 +69,26 @@ create_cell() {
   local cell="$1" agents="$2" cfg
   if cell_exists "$cell"; then
     ok "cell $cell already exists"
-    return 0
+  else
+    ensure_network
+    cfg="$(mktemp -t "k3d-${cell}.XXXXXX")"
+    render "$ROOT/k3d/cell.yaml.tmpl" CELL="$cell" AGENTS="$agents" >"$cfg"
+    log "creating k3d cluster for cell $cell ($agents agents)"
+    k3d cluster create --config "$cfg"
+    rm -f "$cfg"
   fi
-  ensure_network
-  cfg="$(mktemp -t "k3d-${cell}.XXXXXX")"
-  render "$ROOT/k3d/cell.yaml.tmpl" CELL="$cell" AGENTS="$agents" >"$cfg"
-  log "creating k3d cluster for cell $cell ($agents agents)"
-  k3d cluster create --config "$cfg"
-  rm -f "$cfg"
+  import_app_image "$cell"
+}
+
+# The demo app image is built locally (make images) and imported into each
+# cell's nodes; manifests use imagePullPolicy: Never.
+app_image_id() { docker image inspect -f '{{.Id}}' "$APP_IMAGE" 2>/dev/null | sed 's/^sha256://' | cut -c1-12; }
+
+import_app_image() {
+  local cell="$1"
+  [[ -n "$(app_image_id)" ]] || die "image $APP_IMAGE not found; run: make images"
+  log "importing $APP_IMAGE into $cell"
+  k3d image import "$APP_IMAGE" -c "$cell" >/dev/null
 }
 
 # apply_cell_system <cell-id> <kube-context>
@@ -115,18 +132,63 @@ apply_tenant() {
   log "deploying tenant $tenant to $cell (tier=$tier replicas=$replicas)"
   render "$ROOT/k8s/tenant/tenant.yaml.tmpl" \
     TENANT="$tenant" CELL="$cell" TIER="$tier" HOST="$tenant.$BASE_DOMAIN" \
-    REPLICAS="$replicas" CPU="$cpu" MEM="$mem" |
+    REPLICAS="$replicas" CPU="$cpu" MEM="$mem" \
+    APP_IMAGE="$APP_IMAGE" APP_IMAGE_ID="$(app_image_id)" |
     kubectl --context "$ctx" apply -f - >/dev/null
   kubectl --context "$ctx" -n "$tenant" rollout status deploy/app --timeout=180s >/dev/null
   ok "tenant $tenant running in $cell"
 }
 
-# probe <tenant> -> prints "<http-code> <x-cell-id>"
+# ---------------------------------------------------------------- tools / PKI
+
+# tools <cmd...> : run a command in the tools image (OpenSSL 3.5, curl, jq) on
+# the edge network, with pki/ mounted at /pki.
+tools() {
+  docker run --rm --network "$EDGE_NETWORK" -v "$ROOT/pki":/pki \
+    -e PKI_ALG="$PKI_ALG" -e BASE_DOMAIN="$BASE_DOMAIN" "$TOOLS_IMAGE" "$@"
+}
+
+# tools_offline <cmd...> : same, without the edge network (works before compose is up).
+tools_offline() {
+  docker run --rm -v "$ROOT/pki":/pki \
+    -e PKI_ALG="$PKI_ALG" -e BASE_DOMAIN="$BASE_DOMAIN" "$TOOLS_IMAGE" "$@"
+}
+
+# pki_tenant <tenant> : ensure the tenant's root CA and a fresh demo client cert.
+pki_tenant() {
+  mkdir -p "$ROOT/pki"
+  tools_offline pki tenant "$1" >/dev/null
+  tools_offline pki user "$1" "$DEMO_USER" >/dev/null
+}
+
+# pki_bundle : regenerate the edge trust bundle from the tenants in the registry.
+pki_bundle() {
+  local ids
+  ids="$(psql_q <<'SQL'
+SELECT id FROM tenants ORDER BY id;
+SQL
+)"
+  [[ -n "$ids" ]] || die "no tenants in the registry"
+  # shellcheck disable=SC2086 # one argument per tenant id
+  tools_offline pki bundle $ids
+}
+
+# edge_curl <cert-tenant|-> <host-tenant> [curl args...] : one request through the
+# edge as <cert-tenant>'s demo user ("-" = no client certificate).
+edge_curl() {
+  local as="$1" host="$2"; shift 2
+  local cert=()
+  if [[ "$as" != "-" ]]; then
+    cert=(--cert "/pki/tenants/$as/users/$DEMO_USER.crt" --key "/pki/tenants/$as/users/$DEMO_USER.key")
+  fi
+  tools curl -s --max-time 5 --cacert /pki/edge/ca.crt --connect-to "::edge:8443" \
+    ${cert[@]+"${cert[@]}"} "$@" "https://$host.$BASE_DOMAIN:$EDGE_PORT/"
+}
+
+# probe <tenant> [cert-tenant] -> prints "<http-code> <x-cell-id>"
 probe() {
-  local tenant="$1" headers code cell
-  headers="$(curl -s -o /dev/null -D - --max-time 5 \
-    -H "Host: $tenant.$BASE_DOMAIN" "$ROUTER_URL/" 2>/dev/null || true)"
-  code="$(printf '%s' "$headers" | awk 'NR==1{print $2}')"
-  cell="$(printf '%s' "$headers" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-cell-id"{print $2}')"
+  local tenant="$1" as="${2:-$1}" out
+  out="$(edge_curl "$as" "$tenant" -o /dev/null -w '%{http_code} %header{x-cell-id}' 2>/dev/null || true)"
+  read -r code cell <<<"$out"
   echo "${code:-000} ${cell:--}"
 }
