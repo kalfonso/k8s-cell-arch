@@ -1,5 +1,6 @@
-# One tenant's footprint inside a cell. Rendered by scripts/lib.sh (render_tenant):
+# One tenant's footprint inside a cell. Rendered by scripts/lib.sh (apply_tenant):
 #   __TENANT__ __CELL__ __TIER__ __HOST__ __REPLICAS__ __CPU__ __MEM__
+#   __APP_IMAGE__ __APP_IMAGE_ID__ (the id makes pods roll when the image changes)
 #
 # Isolation inside a shared cell: own namespace, ResourceQuota, LimitRange,
 # default-deny NetworkPolicy (only the cell's Traefik may reach the app),
@@ -77,6 +78,8 @@ spec:
   template:
     metadata:
       labels: {app: app, tenant: __TENANT__}
+      annotations:
+        cell-router/app-image-id: "__APP_IMAGE_ID__"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -84,20 +87,26 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: app
-          # Demo app: echoes the request, including X-Tenant-ID / X-Cell-ID
-          # set by the router, so you can see routing decisions end to end.
-          image: traefik/whoami:v1.10
-          args: ["--port=8080", "--name=__TENANT__@__CELL__"]
+          # Demo app (apps/tenant-app): answers with JSON (tenant, cell, pod,
+          # client id) and refuses requests whose X-Tenant-ID is not its tenant.
+          # Imported into each cell by scripts (k3d image import), never pulled.
+          image: __APP_IMAGE__
+          imagePullPolicy: Never
           env:
             - name: TENANT_ID
               value: __TENANT__
             - name: CELL_ID
               value: __CELL__
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
           ports:
             - containerPort: 8080
           readinessProbe:
-            httpGet: {path: /health, port: 8080}
+            httpGet: {path: /healthz, port: 8080}
             periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
           resources:
             requests: {cpu: 50m, memory: 32Mi}
             limits: {cpu: 250m, memory: 64Mi}
