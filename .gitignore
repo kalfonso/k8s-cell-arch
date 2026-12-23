@@ -1,0 +1,6 @@
+router/bin/
+*.test
+*.out
+.DS_Store
+scripts/hooks/migrate-data.sh
+pki/

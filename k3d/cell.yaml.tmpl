@@ -1,0 +1,33 @@
+# k3d cluster template for one cell. Rendered by scripts/lib.sh (create_cell):
+#   __CELL__    cell id, also the k3d cluster name (context: k3d-__CELL__)
+#   __AGENTS__  number of agent (worker) nodes
+#
+# Every cell joins the shared "cells" docker network so the router can reach
+# its load balancer at http://k3d-__CELL__-serverlb:80 (no public host port).
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: __CELL__
+servers: 1
+agents: __AGENTS__
+network: cells
+# The serverlb proxies only the ports mapped here (otherwise just 6443), so map
+# ingress port 80 onto it. "127.0.0.1::80" publishes it on a random loopback
+# port only; the router reaches it over the cells network, not via the host.
+ports:
+  - port: 127.0.0.1::80
+    nodeFilters:
+      - loadbalancer
+options:
+  k3d:
+    wait: true
+    timeout: "300s"
+  k3s:
+    nodeLabels:
+      - label: cell=__CELL__
+        nodeFilters:
+          - server:*
+          - agent:*
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: false

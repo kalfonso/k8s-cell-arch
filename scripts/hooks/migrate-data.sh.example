@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Data migration hook for scripts/promote-tenant.sh.
+# Copy to migrate-data.sh and make it executable to enable it.
+#
+# Called while the tenant is in state 'migrating' (router returns 503), with:
+#   $1 tenant id   $2 old cell   $3 old kube context   $4 new cell   $5 new kube context
+#
+# Exit non-zero to abort: the promotion rolls the tenant back to the old cell.
+set -euo pipefail
+tenant="$1" old_cell="$2" old_ctx="$3" new_cell="$4" new_ctx="$5"
+
+echo "migrating data for $tenant: $old_cell ($old_ctx) -> $new_cell ($new_ctx)"
+
+# Example for a per-tenant Postgres running inside the tenant namespace:
+#   kubectl --context "$old_ctx" -n "$tenant" exec deploy/postgres -- \
+#     pg_dump -U app -Fc app > "/tmp/$tenant.dump"
+#   kubectl --context "$new_ctx" -n "$tenant" exec -i deploy/postgres -- \
+#     pg_restore -U app -d app --clean --if-exists < "/tmp/$tenant.dump"
+#
+# Example for PVC-backed files: scale the app to 0 in the old cell, then
+# rsync / restic / velero the volume into the new cell.
