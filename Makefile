@@ -22,7 +22,7 @@ up: prereqs network images db pki cells tenants router edge smoke ## Create ever
 
 prereqs: ## Check required tools
 	@for c in docker k3d kubectl curl; do command -v $$c >/dev/null || { echo "missing: $$c"; exit 1; }; done
-	@docker info >/dev/null 2>&1 || { echo "docker is not running (start OrbStack)"; exit 1; }
+	@docker info >/dev/null 2>&1 || { echo "docker is not running (start your Docker engine)"; exit 1; }
 	@echo "prerequisites ok"
 
 network:

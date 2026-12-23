@@ -3,7 +3,7 @@
 ## Overview
 
 ```
-Mac (OrbStack Docker engine)
+Docker engine (any)
 ├── docker network "cells"
 │   ├── k3d-shared-1-serverlb  ── k3d-shared-1-server-0, -agent-0
 │   ├── k3d-shared-2-serverlb  ── …
@@ -31,7 +31,7 @@ published per cell.
 
 | Decision | Reason |
 |---|---|
-| k3d on OrbStack instead of OrbStack's built-in Kubernetes | OrbStack runs only one built-in cluster; cells need many |
+| k3d instead of a Docker engine's built-in Kubernetes | A built-in Kubernetes is one cluster; cells need many, and k3d runs several on any Docker engine |
 | Register a new shared cell last | It becomes a placement target only once it is healthy |
 | Cell ID ≤ 32 chars | Keeps k3d container names and contexts manageable; enforced in schema and scripts |
 | Templates rendered with `sed` placeholders | No Helm/Kustomize dependency for a demo |

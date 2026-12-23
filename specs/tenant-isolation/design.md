@@ -14,7 +14,7 @@ Envoy edge :8443  (edge/envoy.yaml, envoyproxy/envoy:v1.40.2)
   ▼ plain HTTP on the internal "edge" network
 Go router :8080 (no host port)  Host → registry → cell; sets X-Tenant-ID / X-Cell-ID
   ▼ "cells" network
-cell Traefik → tenant namespace → tenant-app: X-Tenant-ID == TENANT_ID?       else 403
+cell ingress → tenant namespace → tenant-app: X-Tenant-ID == TENANT_ID?       else 403
 ```
 
 ## Threat model
@@ -88,7 +88,7 @@ Buildkite (documented):
 
 Here:
 * tenant in the Host label;
-* a client certificate from the tenant's own CA;
+* a client certificate from the tenant's CA;
 * expiry 7 days by default.
 
 The common principle is that the tenant named in the request is a claim, and

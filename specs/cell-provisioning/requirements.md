@@ -2,7 +2,7 @@
 
 ## Introduction
 
-A cell is a k3d cluster (k3s in Docker on OrbStack). Cells are created from
+A cell is a k3d cluster (k3s in Docker). Cells are created from
 the registry, joined to the shared `cells` Docker network so the router can
 reach each cell's load balancer by container name, and given the `cell-system`
 health endpoint. Shared capacity scales out by adding shared cells; empty cells
@@ -30,7 +30,7 @@ can be removed.
 5. THE scripts SHALL add the cell's kube context (`k3d-<cell>`) to the default
    kubeconfig without switching the current context.
 6. WHEN a cell is created THE scripts SHALL install `cell-system`, wait for
-   Traefik and wait for the `cell-health` rollout.
+   the cell's ingress controller and wait for the `cell-health` rollout.
 7. THE cell's endpoint SHALL be `http://k3d-<cell>-serverlb:80`.
 8. THE cell's k3d load balancer SHALL map port 80 (`127.0.0.1::80@loadbalancer`):
    k3d's serverlb forwards only mapped ports, so without it the endpoint

@@ -7,7 +7,7 @@ Read this file before making any change. `README.md` is the user-facing guide;
 ## What this project is
 
 A **local demo** of a cell-based architecture for a **multi-tenant application** on
-Kubernetes, running on macOS with OrbStack + k3d.
+Kubernetes, running locally with k3d on any Docker engine.
 
 * A **cell** is one Kubernetes cluster (a k3d/k3s cluster in Docker).
 * Most tenants share **shared cells**: one namespace per tenant, with quotas,
@@ -54,7 +54,7 @@ This is a demo. Prefer clarity and correctness over features.
 make help              # list targets
 make test              # router, tenant-app and smoke unit tests (local Go, else a golang:1.27 container)
 make test-integration  # registry tests against a throwaway Postgres with the real schema
-make up                # full local environment (needs OrbStack running, k3d, kubectl)
+make up                # full local environment (needs a running Docker engine; tools from mise install)
 make smoke             # one request per tenant through edge + router, plus isolation checks
 make curl T=acme       # call a tenant through the edge with its client certificate
 make registry          # router's live view (/debug/registry)
@@ -90,7 +90,7 @@ from the maintainer, recorded in the relevant spec.
   client header (`TRUST_TENANT_HEADER` was removed). Do not add routing on the
   JSON body, paths, query strings, cookies or JWT claims. This is final.
 * **The Host label is a claim, not authentication.** The Envoy edge proves a
-  caller may act for a tenant: client certificate from that tenant's own root
+  caller may act for a tenant: client certificate from that tenant's root
   CA, checked against the Host on every request (specs/tenant-isolation).
   Never treat "the request was routed here" as authorization.
 * **Only the edge reaches the router** (no host port for `:8080`); keep it
@@ -189,5 +189,5 @@ from the maintainer, recorded in the relevant spec.
 * `make test` passes; `make test-integration` passes if registry or schema
   changed; `gofmt -l router` prints nothing.
 * README updated for any user-visible change.
-* If you could not run something (for example `make up`, because OrbStack is
+* If you could not run something (for example `make up`, because Docker is
   not running), say so explicitly rather than claiming it works.

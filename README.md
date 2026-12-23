@@ -1,14 +1,17 @@
 # Local Kubernetes cell-based architecture demo
 
-A local copy of a cell-based architecture, running on **OrbStack + k3d**. Every
-**cell** is its own k3s cluster. An **Envoy edge** authenticates every request
-with a client certificate from the tenant's own post-quantum (ML-DSA)
-certificate authority. A **Go tenant router** then reads a **PostgreSQL
-tenant registry** and sends the request to the cell that owns its tenant.
+This project is a local practice demo of the Kubernetes cell architecture following [AWS guidance for EKS](https://github.com/aws-solutions-library-samples/guidance-for-cell-based-architecture-for-amazon-eks). It uses two shared K8s cluster and a dedicated one. It implements a cell-router to route tenants requests
+to the corresponding K8s cluster.
 
-* Most tenants share **shared cells** (one namespace each, with quotas and
+This demo uses **k3d** for the K8s clusters. There's a k3s cluster for every
+**cell**. An **Envoy edge** service authenticates every request
+with a client certificate using a certificate authority per tenant. 
+A **Go tenant router** then queries a **PostgreSQL
+tenant registry** and sends the request to the K8s cell for that tenant.
+
+* Most tenants run on **shared K8s cells** (per tenant namespace, with quotas and
   network policy).
-* High-load tenants get a **dedicated cell** (a whole cluster to themselves).
+* High-load tenants get a **dedicated K8s cell**.
 * A tenant can be moved from a shared cell to its own cell with one command.
 
 ```
@@ -30,7 +33,7 @@ tenant registry** and sends the request to the cell that owns its tenant.
                 ┌────────────┐ ┌────────────┐ ┌──────────────────┐
                 │ shared-1   │ │ shared-2   │ │ dedicated-acme   │   k3d clusters
                 │ tenant-a   │ │ tenant-c   │ │ acme (3 replicas)│   (k3s in Docker,
-                │ tenant-b   │ │ tenant-d   │ │                  │    on OrbStack)
+                │ tenant-b   │ │ tenant-d   │ │                  │    on any Docker engine)
                 └────────────┘ └────────────┘ └──────────────────┘
 ```
 
@@ -44,17 +47,15 @@ is pinned to exactly one cell.
   strongest isolation, but it multiplies the clusters to upgrade, patch,
   monitor and be on call for. Most tenants share a cell instead, isolated by
   namespace, quota and network policy.
-* **Dedicated cells for heavy tenants.** A high-scale or high-load tenant can
-  have a whole cluster to itself, so it can't starve its neighbours. Moving it
-  there is one command (`make promote`).
-* **Blast-radius containment.** A failing cell affects only its own tenants.
-  The router never fails a tenant over to another cell.
+* **Dedicated cells for heavy tenants.** A high-load tenant can
+  run on a dedicated K8s cluster (cell), to prevent it from affecting its neighbours. In this demo, you can move it with one commande: (`make promote`).
+* **Blast-radius containment.** A failing K8s cell affects only a subset of the tenants.
+  For this demo, the router does not fail-over a tenant to another cell.
 * **One entry point.** Clients call `https://<tenant>.<domain>/…` (JSON over
-  HTTP) and never see the topology. The router picks the cell from the Host
-  subdomain only, by design.
-* **The Host is a claim, not proof.** Anyone can send any Host. The Envoy
-  edge checks that the caller's client certificate was issued by that
-  tenant's own CA (see [Tenant isolation](#tenant-isolation)).
+  HTTP). The router picks the cell from the Host subdomain.
+* **Host validation.** The Host header can be spoofed. Envoy
+  checks that the caller's client certificate was issued by that
+  tenant's CA (see [Tenant isolation](#tenant-isolation)).
 
 ### Related: AWS guidance for cell-based architecture on Amazon EKS
 
@@ -75,10 +76,10 @@ This project shows a complementary pattern, run locally:
 | Health | Route 53 health checks, ARC | router's active probes through each cell's ingress |
 | Tenant authentication | (not covered) | Envoy mTLS with a post-quantum root CA per tenant |
 | Moving load | shift weights / zonal shift | `make promote` moves a tenant to a dedicated cell |
-| Runs on | AWS (Terraform) | a Mac (OrbStack + k3d) |
+| Runs on | AWS (Terraform) | a laptop (Docker + k3d) |
 
-The router here is what you would add in front of EKS cells when tenants are
-pinned to cells rather than spread across all of them.
+The router in this demo is what you would add in front of EKS cells when tenants are
+pinned to cells rather than spread evenly across cells.
 
 ## Specs and contributing
 
@@ -94,18 +95,12 @@ pinned to cells rather than spread across all of them.
 
 | Tool | Install |
 |---|---|
-| OrbStack (Docker engine) | already installed: just make sure it's running |
-| k3d ≥ 5.6 | `brew install k3d` |
-| kubectl | `brew install kubectl` |
-| curl, make | ship with macOS |
-| jq (optional, prettier output) | `brew install jq` |
-
-OrbStack's own Kubernetes can stay on or off. This project uses k3d clusters
-on OrbStack's Docker engine, because OrbStack runs only one built-in cluster.
+| Stack to run (Docker engine) | validate is running |
+| mise | any method from [mise: Getting started](https://mise.jdx.dev/getting-started.html) |
+| dependencies | `mise install` |
 
 **Resources:** each cell is about 0.5–1 GB of RAM. The default topology (3
-cells) runs comfortably with 8 GB allocated to OrbStack (OrbStack → Settings →
-System → Memory limit).
+cells) runs comfortably with 8 GB allocated to the Docker infrastructure.
 
 ## Quick start
 
@@ -124,13 +119,13 @@ scripts/tcurl.sh acme /orders -X POST -H 'Content-Type: application/json' -d '{"
 make registry                        # router's live view: cells, health, tenants
 ```
 
-Every tenant runs the demo app (`apps/tenant-app`). It answers with JSON: the
+Every tenant runs the demo app (`apps/tenant-app`). It responds with JSON over HTTP including: the
 tenant, cell and pod that served the request, the caller's certificate identity
 (`client_id`), and an echo of a JSON body. It refuses any request whose
 `X-Tenant-ID` isn't its own tenant.
 
 `make curl` runs curl inside the `cell-router/tools` image, because macOS's curl
-(LibreSSL) has neither ML-DSA nor ML-KEM. With your own curl built against
+(LibreSSL) has neither ML-DSA nor ML-KEM. With curl built against
 OpenSSL ≥ 3.5:
 
 ```bash
@@ -201,7 +196,7 @@ make cell-up    CELL=shared-2
 │       └── metrics/          Prometheus text metrics
 ├── k3d/cell.yaml.tmpl        k3d cluster template for a cell
 ├── k8s/
-│   ├── cell-system/          per-cell health endpoint (/__cell/healthz via Traefik)
+│   ├── cell-system/          per-cell health endpoint (/__cell/healthz via the cell's ingress)
 │   └── tenant/               per-tenant namespace, quota, limits, netpol, app, ingress
 └── scripts/                  create-cells, deploy-tenants, onboard, promote, pki, tcurl,
                               add-shared-cell, remove-cell, set-state, teardown
@@ -251,7 +246,7 @@ that tenant's own root CA**, checked by the Envoy edge on every request. Details
 3. **Check the tenant's state**: `suspended` → 403, `migrating` → 503 with `Retry-After`.
 4. **Check the cell**: administratively `down`, or failing health checks → 503.
 5. **Proxy** to `http://k3d-<cell>-serverlb:80`, keeping the original Host
-   (the cell's Traefik routes on it) and setting `X-Tenant-ID`, `X-Cell-ID` and
+   (the cell's ingress controller routes on it) and setting `X-Tenant-ID`, `X-Cell-ID` and
    `X-Forwarded-*`. A client-supplied `X-Tenant-ID` is always overwritten.
 
 Error responses are JSON (`{"error":"tenant_migrating","message":...}`) with a
@@ -273,8 +268,9 @@ routing with the last good snapshot**.
 ### Health checks
 
 Every `HEALTH_INTERVAL`, the router probes `GET <cell>/__cell/healthz`. That
-path goes through the cell's own load balancer and Traefik to a small
-deployment in `cell-system`, so a pass means the whole path works. A cell turns
+path goes through the cell's load balancer and ingress controller (the one
+k3s installs by default) to a small deployment in `cell-system` (`tenant-app`
+with `HEALTH_PATH=/__cell/healthz`), so a pass means the whole path works. A cell turns
 unhealthy after `UNHEALTHY_THRESHOLD` consecutive failures and healthy again
 after `HEALTHY_THRESHOLD` consecutive successes. A newly registered cell is
 probed straight away.
@@ -346,11 +342,12 @@ make test-integration   # registry against a throwaway Postgres with the real sc
 
 ## Troubleshooting
 
-* **`make up` stops at "creating k3d cluster"**: check OrbStack is running and
-  has enough memory. `k3d cluster list` shows partial clusters; `make clean` resets everything.
+* **`make up` stops at "creating k3d cluster"**: check your Docker engine is
+  running and has enough memory. `k3d cluster list` shows partial clusters; `make clean` resets everything.
 * **503 `cell_unhealthy` for every tenant in a cell**: `make registry` shows
   the last probe error. Check `kubectl --context k3d-<cell> -n cell-system get pods,ingress`
-  and that Traefik is running in `kube-system`.
+  and that the cell's ingress controller is running
+  (`kubectl --context k3d-<cell> -n kube-system get pods`).
 * **404 `unknown_tenant`**: the tenant isn't in the registry (`make psql`,
   `SELECT * FROM tenants;`).
 * **Port 8443, 5432, 9090 or 9901 already in use**: change the left side of

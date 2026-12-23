@@ -4,7 +4,7 @@
 
 - [x] 1. k3d cell template on the `cells` network with node labels — _1.2–1.5, 1.7_
 - [x] 2. Idempotent `create-cells.sh` driven by the registry — _1.1_
-- [x] 3. `cell-system` install with Traefik/rollout waits — _1.6_
+- [x] 3. `cell-system` install with ingress-controller/rollout waits — _1.6_
 - [x] 4. `add-shared-cell.sh` (create → install → register) — _2.1, 2.2_
 - [x] 5. `remove-cell.sh` refusing non-empty cells — _3.1, 3.2_
 - [x] 6. `make up | stop | start | clean` lifecycle — _4.1–4.3_
