@@ -121,7 +121,7 @@ events: ## Show the tenant audit trail
 test: ## Unit tests: router and tenant app (uses local Go, else a Go container)
 	@for m in router apps/tenant-app; do \
 	  if command -v go >/dev/null && go version >/dev/null 2>&1; then (cd $$m && go test ./...) || exit 1; \
-	  else docker run --rm -v "$$PWD/$$m":/src -w /src golang:1.24-alpine go test ./... || exit 1; fi; \
+	  else docker run --rm -v "$$PWD/$$m":/src -w /src golang:1.27-alpine go test ./... || exit 1; fi; \
 	done
 
 test-integration: ## Registry tests against a throwaway Postgres with the real schema
@@ -136,7 +136,7 @@ test-integration: ## Registry tests against a throwaway Postgres with the real s
 	else \
 	  docker run --rm --network host -v "$$PWD/router":/src -w /src \
 	    -e TEST_DATABASE_URL="postgres://registry:registry@127.0.0.1:55432/registry?sslmode=disable" \
-	    golang:1.24-alpine go test -count=1 -v ./internal/registry/; \
+	    golang:1.27-alpine go test -count=1 -v ./internal/registry/; \
 	fi
 
 # ---------------------------------------------------------------- lifecycle
