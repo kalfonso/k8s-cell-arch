@@ -80,9 +80,15 @@ These are deliberate design decisions. Changing one needs an explicit decision
 from the maintainer, recorded in the relevant spec.
 
 * **Tenant identification is only** the Host subdomain
-  (`<tenant>.<BASE_DOMAIN>`, exactly one label) or, when
-  `TRUST_TENANT_HEADER=true`, the `X-Tenant-ID` header. Do not add routing on
-  the JSON body, paths, query strings, cookies or JWT claims. This is final.
+  (`<tenant>.<BASE_DOMAIN>`, exactly one label). Never read the tenant from a
+  client header: `TRUST_TENANT_HEADER` is deprecated and being removed
+  (specs/tenant-routing task 14). Do not add routing on the JSON body, paths,
+  query strings, cookies or JWT claims. This is final.
+* **The Host label is a claim, not authentication.** Proving a caller may act
+  for a tenant happens in the tenant's cell (specs/tenant-isolation). Never
+  treat "the request was routed here" as authorization.
+* **Tenants are data, not config.** Onboarding is a registry row; do not
+  introduce per-tenant proxy config that must be pushed centrally.
 * **The request path never touches Postgres.** Routing reads only the
   in-memory snapshot (`atomic.Pointer`). The router keeps routing on the last
   good snapshot during a registry outage.
@@ -160,8 +166,10 @@ from the maintainer, recorded in the relevant spec.
 
 * The passwords in `docker-compose.yml` and `001_schema.sql` are dev-only
   demo values. Do not reuse them or copy them anywhere else.
-* `TRUST_TENANT_HEADER` must stay `false` unless an authenticating gateway sits
-  in front of the router.
+* `TRUST_TENANT_HEADER` must stay `false`; it is deprecated and will be
+  removed. A client can forge `X-Tenant-ID` as easily as the Host.
+* Cells must accept tenant traffic only from the router (demo: the `cells`
+  Docker network; production: mTLS).
 * The admin port (`:9090`) is bound to `127.0.0.1` in compose; keep it off the
   public interface.
 

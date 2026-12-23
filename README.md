@@ -43,8 +43,11 @@ is pinned to exactly one cell.
   The router never fails a tenant over to another cell.
 * **One entry point.** Clients call `https://<tenant>.<domain>/…` (JSON over
   HTTP) and never see the topology. The router picks the cell from the Host
-  subdomain, or from a trusted `X-Tenant-ID` header set by an authenticating
-  gateway. These are the only routing keys, by design.
+  subdomain only, by design.
+* **The Host is a claim, not proof.** Anyone can send any Host. Protection
+  comes from the tenant's cell checking that the caller's credential was
+  issued for that tenant (planned: see
+  [`specs/tenant-isolation`](specs/tenant-isolation/requirements.md)).
 
 ### Related: AWS guidance for cell-based architecture on Amazon EKS
 
@@ -176,8 +179,8 @@ make cell-up    CELL=shared-2
 ## How a request is routed
 
 1. **Identify the tenant** from the Host: `tenant-a.app.localhost` → `tenant-a`.
-   (With `TRUST_TENANT_HEADER=true`, the router uses `X-Tenant-ID` first. Turn
-   that on only behind an authenticating gateway.)
+   (`TRUST_TENANT_HEADER=true` makes the router use `X-Tenant-ID` first. This
+   mode is **deprecated** and will be removed: a client can forge the header.)
 2. **Look the tenant up** in the in-memory registry snapshot. The request path
    never touches Postgres.
 3. **Check the tenant's state**: `suspended` → 403, `migrating` → 503 with `Retry-After`.
@@ -219,8 +222,8 @@ probed straight away.
 | `LISTEN_ADDR` | `:8080` | tenant traffic |
 | `ADMIN_ADDR` | `:9090` | `/healthz`, `/readyz`, `/debug/registry`, `/metrics` |
 | `BASE_DOMAIN` | `app.localhost` | tenant = first label of `<tenant>.<BASE_DOMAIN>` |
-| `TENANT_HEADER` | `X-Tenant-ID` | header set upstream (and read, if trusted) |
-| `TRUST_TENANT_HEADER` | `false` | accept the tenant from the client header |
+| `TENANT_HEADER` | `X-Tenant-ID` | header the router sets on the upstream request |
+| `TRUST_TENANT_HEADER` | `false` | **deprecated**: accept the tenant from the client header; will be removed |
 | `REFRESH_INTERVAL` | `30s` | periodic full reload |
 | `HEALTH_PATH` | `/__cell/healthz` | cell probe path |
 | `HEALTH_INTERVAL` / `HEALTH_TIMEOUT` | `5s` / `2s` | probe cadence and timeout |
@@ -295,7 +298,9 @@ make test-integration   # registry against a throwaway Postgres with the real sc
 
 * Run the router as several replicas behind an L4 load balancer (or put Envoy
   in front, driven by the same registry). It's stateless, so this is straightforward.
-* Identify tenants from a verified JWT claim at the edge, rather than from the Host alone.
+* Keep the Host as the routing key, and check a verified credential for the
+  tenant on every request: in the cell (see `specs/tenant-isolation`), and
+  optionally also at the edge for early rejection. Use mTLS between router and cells.
 * Store the registry in a managed Postgres with a replica. The router already
   tolerates outages.
 * Deploy cells with GitOps (an Argo CD ApplicationSet with a cluster

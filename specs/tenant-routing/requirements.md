@@ -11,11 +11,13 @@ dedicated cell. Clients never need to know which cell serves them.
 
 ## Non-goals
 
-* Routing on anything other than the Host subdomain or a trusted tenant header
-  (no JSON body, path, query, cookie or JWT-claim routing). Decided 2026-12-23;
-  this demo will not support other routing keys.
+* Routing on anything other than the Host subdomain (no tenant header, JSON
+  body, path, query, cookie or JWT-claim routing). Decided 2026-12-23; this
+  demo will not support other routing keys.
 * Cross-cell failover or load balancing a tenant across cells.
-* Authentication and authorisation (expected at an edge gateway in production).
+* Authenticating callers. The Host label is a routing **claim**, not proof of
+  identity; proving a caller may act for the tenant is specified in
+  [tenant-isolation](../tenant-isolation/requirements.md).
 * Inspecting, transforming or validating request/response bodies.
 
 ## Requirements
@@ -35,14 +37,13 @@ that my requests reach my data without knowing the topology.
 3. IF the Host is not exactly one label under `BASE_DOMAIN` (bare base domain,
    multiple labels, other domain, invalid label) THEN THE router SHALL respond
    `400 tenant_not_identified`.
-4. WHERE `TRUST_TENANT_HEADER=true`, WHEN the request carries a non-empty
-   `TENANT_HEADER` (default `X-Tenant-ID`) THE router SHALL use its trimmed,
-   lowercased value as the tenant ID in preference to the Host.
-5. WHERE `TRUST_TENANT_HEADER=true`, IF the trusted header is present but not a
-   valid tenant ID THEN THE router SHALL respond `400 tenant_not_identified`
-   (it SHALL NOT fall back to the Host).
-6. WHERE `TRUST_TENANT_HEADER=false` THE router SHALL ignore any client-supplied
-   tenant header for identification.
+4. THE router SHALL take the tenant ID only from the Host. It SHALL NOT read
+   the tenant from `TENANT_HEADER` (default `X-Tenant-ID`) or any other
+   client-supplied header. **(planned)** — the code still has the
+   `TRUST_TENANT_HEADER` option; removal is tracked in `tasks.md`.
+5. THE router SHALL treat the Host label as a routing claim only: routing a
+   request to a tenant's cell SHALL NOT be taken as proof that the caller may
+   act for that tenant (see tenant-isolation).
 
 ### Requirement 2: Decide whether the tenant can be served
 
@@ -102,6 +103,10 @@ route it and the app knows who is calling.
 9. IF the upstream connection fails THEN THE router SHALL respond
    `502 upstream_error`.
 10. IF the client cancels the request THEN THE router SHALL record status `499`.
+11. THE router SHALL remove from the upstream request any client header whose
+    name matches `TENANT_HEADER` or `X-Cell-ID` when `_` is read as `-`
+    (e.g. `x_tenant_id`), so backends that treat the two as the same cannot
+    receive a forged value. **(planned)**
 
 ### Requirement 4: Error contract
 

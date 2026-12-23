@@ -1,6 +1,6 @@
 # Specs
 
-Feature specs for the cell-router demo, one folder per feature, in three files
+Feature specs for the Kubernetes cell-based architecture router demo. Organized as one folder per feature, with three files
 (Kiro style):
 
 | File | Contents |
@@ -9,8 +9,9 @@ Feature specs for the cell-router demo, one folder per feature, in three files
 | `design.md` | how it works: components, data, flows, decisions and their reasons, code pointers |
 | `tasks.md` | implementation checklist: `[x]` done, `[ ]` open (known gaps and future work) |
 
-The specs describe the system **as built**. Unchecked items in `tasks.md` are
-known gaps or candidate improvements, not promises.
+The specs describe the system **as built**, except criteria marked
+**(planned)** and specs marked **Status: planned**. Unchecked items in
+`tasks.md` are known gaps or candidate improvements.
 
 ## Index
 
@@ -24,6 +25,7 @@ known gaps or candidate improvements, not promises.
 | [tenant-promotion](tenant-promotion/) | Moving a tenant from a shared cell to its own dedicated cell |
 | [operational-controls](operational-controls/) | Suspend/resume tenants; drain/down/up cells; outage simulation |
 | [router-observability](router-observability/) | Admin endpoints, metrics, logs, container health check |
+| [tenant-isolation](tenant-isolation/) | **Planned.** Host is a claim, the credential is the proof, the cell checks it; router-only access to cells; token rules (compared with Buildkite) |
 
 ## Glossary
 
@@ -39,8 +41,12 @@ known gaps or candidate improvements, not promises.
 
 ## Scope decisions (apply to every spec)
 
-* Tenant identification is the Host subdomain, or a trusted `X-Tenant-ID`
-  header. No other routing keys will be supported (decided 2026-12-23).
+* The tenant is identified only by the Host subdomain. The trusted
+  `X-Tenant-ID` mode is being removed, and no other routing keys will be
+  supported (decided 2026-12-23).
+* The Host label is a routing claim, not authentication. The tenant's cell
+  checks the caller's credential (see tenant-isolation).
+* Tenants are data in the registry, not per-tenant proxy config.
 * No cross-cell failover.
 * This is a local demo; production concerns are listed in the README's
   "Moving toward production" section, not built here.
