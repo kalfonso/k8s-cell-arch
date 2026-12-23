@@ -19,11 +19,9 @@ type Config struct {
 	// "<tenant>.<BaseDomain>" -> tenant.
 	BaseDomain string
 
-	// TenantHeader is the request header that may carry the tenant ID.
-	// It is only honoured when TrustTenantHeader is true (e.g. behind an
-	// authenticating gateway). It is always overwritten on the upstream request.
-	TenantHeader      string
-	TrustTenantHeader bool
+	// TenantHeader is the header the router sets to the resolved tenant ID on
+	// the upstream request, overwriting any client value. It is never read.
+	TenantHeader string
 
 	RefreshInterval time.Duration // fallback full reload of the registry
 	ProxyTimeout    time.Duration // upstream response-header timeout
@@ -46,7 +44,6 @@ func Load() (Config, error) {
 		DatabaseURL:        env("DATABASE_URL", ""),
 		BaseDomain:         strings.ToLower(strings.Trim(env("BASE_DOMAIN", "app.localhost"), ".")),
 		TenantHeader:       env("TENANT_HEADER", "X-Tenant-ID"),
-		TrustTenantHeader:  boolEnv("TRUST_TENANT_HEADER", false, &errs),
 		RefreshInterval:    durEnv("REFRESH_INTERVAL", 30*time.Second, &errs),
 		ProxyTimeout:       durEnv("PROXY_TIMEOUT", 30*time.Second, &errs),
 		HealthPath:         env("HEALTH_PATH", "/__cell/healthz"),
@@ -55,6 +52,11 @@ func Load() (Config, error) {
 		UnhealthyThreshold: intEnv("UNHEALTHY_THRESHOLD", 2, &errs),
 		HealthyThreshold:   intEnv("HEALTHY_THRESHOLD", 1, &errs),
 		LogLevel:           env("LOG_LEVEL", "info"),
+	}
+	// Removed option: refuse to start rather than silently ignore a request to
+	// trust a client-supplied tenant header.
+	if v, _ := strconv.ParseBool(env("TRUST_TENANT_HEADER", "false")); v {
+		errs = append(errs, "TRUST_TENANT_HEADER was removed: the tenant comes only from the Host (see specs/tenant-routing)")
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, "DATABASE_URL is required")
@@ -76,19 +78,6 @@ func env(key, def string) string {
 		return v
 	}
 	return def
-}
-
-func boolEnv(key string, def bool, errs *[]string) bool {
-	v := env(key, "")
-	if v == "" {
-		return def
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		*errs = append(*errs, fmt.Sprintf("%s: %v", key, err))
-		return def
-	}
-	return b
 }
 
 func intEnv(key string, def int, errs *[]string) int {

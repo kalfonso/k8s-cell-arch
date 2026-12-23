@@ -83,11 +83,7 @@ func run() error {
 	}, store.Subscribe())
 
 	handler := proxy.NewHandler(store, checker, m, log.With("component", "proxy"), proxy.Options{
-		Resolver: proxy.TenantResolver{
-			BaseDomain:  cfg.BaseDomain,
-			Header:      cfg.TenantHeader,
-			TrustHeader: cfg.TrustTenantHeader,
-		},
+		Resolver:     proxy.TenantResolver{BaseDomain: cfg.BaseDomain},
 		TenantHeader: cfg.TenantHeader,
 		ProxyTimeout: cfg.ProxyTimeout,
 	})

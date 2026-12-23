@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,6 +180,9 @@ func (h *Handler) proxyFor(endpoint string) (*httputil.ReverseProxy, error) {
 			pr.Out.Host = pr.In.Host // the cell ingress routes on the tenant hostname
 			pr.SetXForwarded()
 			// Always overwrite: never let a client choose its tenant downstream.
+			// Drop look-alikes first (x_tenant_id, X-TENANT_ID, ...), which some
+			// backends treat as the same header.
+			stripLookalikes(pr.Out.Header, header, "X-Cell-ID")
 			pr.Out.Header.Set(header, rt.tenant.ID)
 			pr.Out.Header.Set("X-Cell-ID", rt.cell.ID)
 		},
@@ -202,6 +206,21 @@ func (h *Handler) proxyFor(endpoint string) (*httputil.ReverseProxy, error) {
 	}
 	h.proxies[endpoint] = rp
 	return rp, nil
+}
+
+// stripLookalikes deletes every header whose name equals one of names when
+// compared case-insensitively with '_' read as '-'.
+func stripLookalikes(h http.Header, names ...string) {
+	norm := func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		want[norm(n)] = true
+	}
+	for k := range h {
+		if want[norm(k)] {
+			delete(h, k)
+		}
+	}
 }
 
 func writeError(w http.ResponseWriter, code int, errCode, msg string, retryAfter int) {
