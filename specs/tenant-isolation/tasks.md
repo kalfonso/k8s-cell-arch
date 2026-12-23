@@ -38,7 +38,10 @@ Branch: `ksague/2026-12-23/tenant-isolation`
       Found and fixed on the way: the smoke test's `jq` got no stdin (`tjq`
       helper), and the cell load balancer did not forward port 80
       (cell-provisioning 1.8).
-- [ ] `make onboard` and `make promote` end to end through the edge.
+- [x] `make onboard` and `make promote` end to end through the edge: globex
+      onboarded on shared-1 with its own CA (200, and 403 both ways against
+      tenant-a); tenant-c promoted to dedicated-tenant-c; smoke passes after.
+      Fixed: `make curl` always sent `--as as` (make's built-in `AS`).
 
 ## Open
 
